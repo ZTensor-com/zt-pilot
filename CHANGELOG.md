@@ -3,6 +3,14 @@
 All notable changes to ZT Pilot. The release workflow publishes the section for a version as that release's notes,
 so a version needs its section here before its tag is pushed.
 
+## [Unreleased]
+
+### Fixed
+
+- A release could end up split across two draft releases for the same version, with the dmg in one and the rest in the
+  other. The release workflow now creates the draft first, with the changelog as its notes, and the installers are
+  uploaded into it.
+
 ## [0.1.1] - 2026-12-08
 
 ### Added
