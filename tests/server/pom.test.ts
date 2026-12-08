@@ -49,4 +49,50 @@ describe('pomVersion', () => {
   it('does not take a version longer than a version could be', () => {
     expect(pomVersion(pom(`<version>${'1'.repeat(200)}</version>`))).toBeNull();
   });
+
+  describe('a hostile file', () => {
+    const quick = (xml: string) => {
+      const started = performance.now();
+      const result = pomVersion(xml);
+      return { result, ms: performance.now() - started };
+    };
+
+    it('does not spend quadratic time on tags that never close', () => {
+      const { result, ms } = quick(`<project>${'<a '.repeat(60_000)}`);
+      expect(result).toBeNull();
+      expect(ms).toBeLessThan(500);
+    });
+
+    it('does not spend quadratic time on comments or CDATA that never close', () => {
+      expect(quick(`<project><version>1.0.0</version>${'<!--'.repeat(60_000)}`).ms).toBeLessThan(500);
+      expect(quick(`<project><version>1.0.0</version>${'<![CDATA['.repeat(30_000)}`).ms).toBeLessThan(500);
+    });
+
+    it('does not spend quadratic time on deep nesting or closing tags that match nothing', () => {
+      expect(quick(`<project>${'<a>'.repeat(40_000)}${'</b>'.repeat(40_000)}`).ms).toBeLessThan(500);
+      expect(quick(`<project>${'<a>'.repeat(40_000)}${'</a>'.repeat(40_000)}`).ms).toBeLessThan(500);
+    });
+
+    it('still reads the version when it comes after a deeply nested section', () => {
+      expect(pomVersion(pom(`<build>${'<x>'.repeat(30)}${'</x>'.repeat(30)}</build><version>6.6.6</version>`))).toBe('6.6.6');
+    });
+
+    it('does not spend quadratic time on ${ that never closes', () => {
+      expect(quick(pom(`<version>${'${'.repeat(40)}</version>`)).ms).toBeLessThan(500);
+    });
+
+    it('does not let ${property} references multiply into a huge string', () => {
+      const big = 'x'.repeat(100_000);
+      const xml = pom(`<version>${'${p}'.repeat(30_000)}</version><properties><p>${big}</p></properties>`);
+      const { result, ms } = quick(xml);
+      expect(result).toBeNull();
+      expect(ms).toBeLessThan(500);
+    });
+
+    it('does not let properties that refer to each other grow a version past its limit', () => {
+      const xml = pom('<version>${a}</version><properties><a>${b}${b}${b}</a><b>${c}${c}${c}</b><c>${d}${d}${d}</c><d>${e}${e}${e}</d><e>1.0</e></properties>');
+      expect(pomVersion(xml)).toBeNull();
+    });
+  });
 });
+

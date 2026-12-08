@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { AccountInfo } from '../../../shared/types';
 import type { WorkflowRow } from '../lib/derive';
-import { formatAgo, formatDuration, PROVIDER_WORD } from '../lib/format';
+import { formatAgo, formatDuration, PROVIDER_WORD, shortSha } from '../lib/format';
 import { runPath, workflowPath } from '../lib/links';
 import { RunStrip } from './RunStrip';
 import { StatusChip } from './StatusChip';
@@ -17,6 +17,9 @@ export function WorkflowTable({ rows, accounts, now }: { rows: WorkflowRow[]; ac
           <th scope="col">Workflow</th>
           <th scope="col">Last runs, oldest to newest</th>
           <th scope="col">Latest run</th>
+          <th scope="col" className="col-version">
+            Version
+          </th>
           <th scope="col" className="num-col">
             Usual time
           </th>
@@ -56,9 +59,11 @@ export function WorkflowTable({ rows, accounts, now }: { rows: WorkflowRow[]; ac
                 </span>
                 <span className="ledger-meta">
                   <span className="measured">{latest.branch}</span>
-                  {latest.version && <span className="measured" title="Version in pom.xml for the latest run">{latest.version}</span>}
                   {latest.actor && <span className="person">{latest.actor}</span>}
                 </span>
+              </td>
+              <td className="col-version" title={latest.version ? `pom.xml at ${shortSha(latest.sha)}, the latest run` : 'No version found in pom.xml at the latest run'}>
+                {latest.version ? <span className="measured">{latest.version}</span> : <span className="faint">–</span>}
               </td>
               <td className="num-col">
                 <span className="measured">{formatDuration(row.medianMs)}</span>

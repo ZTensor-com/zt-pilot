@@ -54,14 +54,32 @@ describe('the version of the repository, in the runs table', () => {
 });
 
 describe('the version of the repository, in the workflow ledger', () => {
-  it('shows the version the latest run was for', () => {
-    const rows = groupWorkflows([run({ version: '3.4.5' })]);
+  const cells = (runs: RunSummary[]) => {
     render(
       <MemoryRouter>
-        <WorkflowTable rows={rows} accounts={new Map()} now={NOW} />
+        <WorkflowTable rows={groupWorkflows(runs)} accounts={new Map()} now={NOW} />
       </MemoryRouter>,
     );
-    expect(screen.getByText('3.4.5')).toBeInTheDocument();
+    const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+    const column = headers.indexOf('Version');
+    const rows = screen.getAllByRole('row').slice(1);
+    return { headers, column, text: (row: number) => (rows[row].querySelectorAll('th, td')[column] as HTMLElement | undefined)?.textContent?.trim() };
+  };
+
+  it('has a Version column, between the latest run and the usual time, with the version the latest run was for', () => {
+    const { headers, text } = cells([run({ id: '2', version: '3.4.5', createdAt: '2026-12-08T11:00:00Z' }), run({ id: '1', version: '3.4.4', createdAt: '2026-12-08T10:00:00Z' })]);
+    expect(headers).toEqual(['Workflow', 'Last runs, oldest to newest', 'Latest run', 'Version', 'Usual time']);
+    expect(text(0)).toBe('3.4.5');
+  });
+
+  it('shows a dash for a workflow whose latest run has no version', () => {
+    const { text } = cells([run({ version: null })]);
+    expect(text(0)).toBe('–');
+  });
+
+  it('shows the version only in its column, not a second time under the branch', () => {
+    cells([run({ version: '3.4.5' })]);
+    expect(screen.getAllByText('3.4.5')).toHaveLength(1);
   });
 });
 

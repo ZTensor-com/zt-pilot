@@ -14,8 +14,8 @@ const WORDS: Record<number, [ProviderError['code'], string]> = {
   429: ['rate-limited', 'The provider is rate limiting this token.'],
 };
 
-/** The most text taken from one file. A pom.xml is a few kilobytes; anything near this is not what was asked for. */
-const MAX_TEXT = 1_000_000;
+/** The most text taken from one file. A pom.xml is a few kilobytes, a big one tens; anything near this is not what was asked for. */
+const MAX_TEXT = 256_000;
 
 async function request(url: string, headers: Record<string, string>, options: HttpOptions, accept: string, tolerate404 = false): Promise<Response | null> {
   const doFetch = options.fetch ?? fetch;

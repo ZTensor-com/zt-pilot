@@ -192,6 +192,7 @@ tr.row--watched > :first-child { border-left-color: var(--color-accent); }
 .ledger-meta { display: flex; gap: var(--space-sm); margin-top: var(--space-2xs); font-size: var(--text-sm); color: var(--color-muted); min-width: 0; }
 .ledger-meta .measured { color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 9rem; }
 .ledger .num-col { width: 10rem; }
+.ledger .col-version { width: 9rem; }
 .drift { display: block; margin-top: var(--space-3xs); font-size: var(--text-sm); color: var(--color-muted); }
 .drift--slower { color: var(--color-bad); }
 .drift--faster { color: var(--color-ok); }
