@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { Commit, ConflictVersions, InProgress, LfsInfo, StepOutcome } from '../../shared/git';
 import { GitError, type RunResult } from './run';
@@ -79,6 +79,25 @@ export async function conflictVersions(repo: GitRepo, path: string): Promise<Con
   return { path: clean, base: await stage(1), current: await stage(2), incoming: await stage(3), working: binary ? null : (working?.toString('utf8') ?? null), binary };
 }
 
+/**
+ * Where a file may be written inside the working tree. A repository someone else made can hold a symlink where a
+ * folder or file is expected, and writing through it would change a file outside the repository, so no part of the
+ * path, the file itself included, may be a symlink.
+ */
+function safeTarget(root: string, relative: string): string {
+  let walked = realpathSync(root);
+  for (const part of relative.split(/[\\/]/).filter(Boolean)) {
+    walked = join(walked, part);
+    try {
+      if (lstatSync(walked).isSymbolicLink()) throw new InvalidName('That path goes through a symbolic link, so it cannot be written safely.');
+    } catch (error) {
+      if (error instanceof InvalidName) throw error;
+      break; // Nothing exists from here on, so there is nothing to follow.
+    }
+  }
+  return join(realpathSync(root), relative);
+}
+
 export type Resolution = { use: 'current' } | { use: 'incoming' } | { use: 'text'; text: string } | { use: 'deleted' };
 
 /** Settles one conflicted file, and stages it. */
@@ -92,7 +111,7 @@ export async function resolveConflict(repo: GitRepo, path: string, resolution: R
       return;
     }
     if (resolution.use === 'text') {
-      const full = join(repo.root, clean);
+      const full = safeTarget(repo.root, clean);
       mkdirSync(dirname(full), { recursive: true });
       writeFileSync(full, resolution.text);
       await tx.run(['add', '--', clean]);
@@ -308,7 +327,7 @@ export async function lfsPull(repo: GitRepo): Promise<void> {
 /** Adds a pattern to .gitignore, once. */
 export async function ignore(repo: GitRepo, pattern: unknown): Promise<void> {
   if (typeof pattern !== 'string' || !pattern.trim() || /[\u0000-\u001f]/.test(pattern)) throw new InvalidName('Give a file or pattern to ignore.');
-  const file = join(repo.root, '.gitignore');
+  const file = safeTarget(repo.root, '.gitignore');
   const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
   const line = pattern.trim();
   if (text.split('\n').some((l) => l.trim() === line)) return;

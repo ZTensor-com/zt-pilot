@@ -1,5 +1,5 @@
 import type { JobInfo, RunStatus, StepInfo } from '../../shared/types';
-import { getJson, getPaged, type HttpOptions } from './http';
+import { getJson, getPaged, getText, type HttpOptions } from './http';
 import type { Credentials, Identity, Provider, RepoBase, RepoRef, RunBase, RunDetailBase } from './types';
 
 export const GITHUB_API = 'https://api.github.com';
@@ -126,6 +126,11 @@ export function createGithubProvider(http: HttpOptions = {}): Provider {
         getJson<any>(`${base}/jobs?per_page=100`, headers(credentials), http),
       ]);
       return { ...normalizeGithubRun(run.data, repo), jobs: (jobs.data.jobs ?? []).map(normalizeGithubJob) };
+    },
+
+    async fileAt(credentials, repo, ref, path): Promise<string | null> {
+      const where = path.split('/').map(encodeURIComponent).join('/');
+      return getText(`${credentials.baseUrl}/repos/${repo.id}/contents/${where}?ref=${encodeURIComponent(ref)}`, { ...headers(credentials), accept: 'application/vnd.github.raw+json' }, http);
     },
   };
 }

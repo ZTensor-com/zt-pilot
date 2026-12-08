@@ -73,6 +73,9 @@ jobs:
         run: |
           if [ -z "${CSC_LINK}" ]; then
             echo "No signing certificate is set: building unsigned."
+            # An unset secret arrives as an empty string, and electron-builder reads an empty CSC_LINK as a file path
+            # (the project folder), so these must not exist at all rather than be empty.
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
             export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
           npx electron-builder --mac --publish always \

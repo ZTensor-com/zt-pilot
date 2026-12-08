@@ -85,6 +85,7 @@ export function RunPage() {
       <dl className="panels facts">
         <Fact label="Branch" value={run.branch || 'none'} measured />
         <Fact label="Commit" value={shortSha(run.sha)} measured />
+        <Fact label="Version" value={run.version ?? 'No version found'} measured={run.version !== null} />
         <Fact label="Started by" value={run.actor || 'unknown'} person />
         <Fact label="Triggered by" value={run.event.replaceAll('_', ' ') || 'unknown'} />
         <Fact label="Started" value={formatMoment(run.startedAt ?? run.createdAt)} measured />

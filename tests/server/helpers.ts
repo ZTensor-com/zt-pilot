@@ -29,8 +29,16 @@ export const run = (over: Partial<RunBase> = {}): RunBase => ({
 });
 
 /** A provider whose answers a test sets, and whose calls it can count. */
-export function fakeProvider(kind: ProviderKind, script: { tokens?: Record<string, string>; runs?: Record<string, RunBase[] | ProviderError> } = {}) {
-  const calls = { verify: 0, listRepos: 0, listRuns: 0, getRun: 0 };
+export function fakeProvider(
+  kind: ProviderKind,
+  script: {
+    tokens?: Record<string, string>;
+    runs?: Record<string, RunBase[] | ProviderError>;
+    /** The text of pom.xml by commit. A commit that is not listed has no pom.xml; a ProviderError is thrown. */
+    poms?: Record<string, string | ProviderError>;
+  } = {},
+) {
+  const calls = { verify: 0, listRepos: 0, listRuns: 0, getRun: 0, fileAt: [] as string[] };
   const provider: Provider = {
     kind,
     defaultBaseUrl: `https://${kind}.test`,
@@ -49,6 +57,12 @@ export function fakeProvider(kind: ProviderKind, script: { tokens?: Record<strin
       const answer = script.runs?.[repo.id] ?? [];
       if (answer instanceof ProviderError) throw answer;
       return answer;
+    },
+    async fileAt(_c, _repo, ref) {
+      calls.fileAt.push(ref);
+      const answer = script.poms?.[ref];
+      if (answer instanceof ProviderError) throw answer;
+      return answer ?? null;
     },
     async getRun(_c, repo, id) {
       calls.getRun++;

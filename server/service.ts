@@ -5,6 +5,7 @@ import { createGithubProvider, GITHUB_API } from './providers/github';
 import { createGitlabProvider, GITLAB_BASE } from './providers/gitlab';
 import { ProviderError, type Credentials, type Provider, type RepoBase } from './providers/types';
 import { GitService, type GitHost } from './git/service';
+import { pomVersion } from './pom';
 import { Store, type StoredAccount } from './store';
 
 export class ServiceError extends Error {
@@ -54,6 +55,10 @@ interface Entry {
 // One page of the newest runs, across every workflow of the repository: GitHub's largest page.
 const RUNS_PER_REPO = 100;
 const CONCURRENCY = 6;
+// Runs share commits, so the newest of these many distinct commits per repository are looked up for a version.
+const VERSION_COMMITS = 50;
+const VERSION_BATCH = 5;
+const VERSIONS_KEPT = 5000;
 
 const ACCOUNT_LEVEL: Problem['code'][] = ['unauthorized', 'rate-limited', 'forbidden', 'network'];
 
@@ -79,6 +84,8 @@ export class Service {
   private readonly now: () => number;
   private readonly real: Record<ProviderKind, Provider>;
   private runsCache = new Map<string, { at: number; runs: RunSummary[] }>();
+  /** What pom.xml said at a commit. A commit never changes, so an answer is kept for good; one that failed to arrive is not kept. */
+  private versions = new Map<string, { hasPom: boolean; version: string | null }>();
   private reposCache = new Map<string, { at: number; repos: RepoBase[] }>();
   private readonly runsTtl: number;
   private readonly reposTtl: number;
@@ -301,10 +308,50 @@ export class Service {
     const key = `${entry.info.id}\u0000${repo.repoId}`;
     const cached = this.runsCache.get(key);
     if (cached && !refresh && this.now() - cached.at < this.runsTtl) return cached.runs;
-    const runs = await entry.provider.listRuns(entry.credentials, { id: repo.repoId, fullName: repo.fullName }, RUNS_PER_REPO);
-    const tagged = runs.map((r) => ({ ...r, accountId: entry.info.id, defaultBranch: repo.defaultBranch ?? 'main' }));
+    const ref = { id: repo.repoId, fullName: repo.fullName };
+    const runs = await entry.provider.listRuns(entry.credentials, ref, RUNS_PER_REPO);
+    await this.learnVersions(entry, ref, runs.map((r) => r.sha));
+    const tagged = runs.map((r) => ({ ...r, accountId: entry.info.id, defaultBranch: repo.defaultBranch ?? 'main', version: this.versionOf(entry, ref, r.sha) }));
     this.runsCache.set(key, { at: this.now(), runs: tagged });
     return tagged;
+  }
+
+  private versionKey(entry: Entry, repo: { id: string }, sha: string) {
+    return `${entry.info.id}\u0000${repo.id}\u0000${sha}`;
+  }
+
+  private versionOf(entry: Entry, repo: { id: string }, sha: string): string | null {
+    return this.versions.get(this.versionKey(entry, repo, sha))?.version ?? null;
+  }
+
+  /** Reads pom.xml at one commit. Returns false when the provider could not be asked, so the caller can stop and try again later. */
+  private async learnVersion(entry: Entry, repo: { id: string; fullName: string }, sha: string): Promise<boolean> {
+    const key = this.versionKey(entry, repo, sha);
+    if (this.versions.has(key)) return true;
+    try {
+      const xml = await entry.provider.fileAt(entry.credentials, repo, sha, 'pom.xml');
+      if (this.versions.size >= VERSIONS_KEPT) this.versions.delete(this.versions.keys().next().value!);
+      this.versions.set(key, { hasPom: xml !== null, version: xml === null ? null : pomVersion(xml) });
+      return true;
+    } catch {
+      // A version is a nicety: a rate limit or a timeout here must not hide the runs.
+      return false;
+    }
+  }
+
+  /**
+   * Looks up the version for the newest commits of a repository. The newest one is asked alone first: when it has no
+   * pom.xml this is not a Maven project, and the older ones are not worth a request each.
+   */
+  private async learnVersions(entry: Entry, repo: { id: string; fullName: string }, shas: string[]): Promise<void> {
+    const distinct = [...new Set(shas.filter(Boolean))].slice(0, VERSION_COMMITS);
+    if (distinct.length === 0 || !(await this.learnVersion(entry, repo, distinct[0]))) return;
+    if (!this.versions.get(this.versionKey(entry, repo, distinct[0]))!.hasPom) return;
+    const rest = distinct.slice(1);
+    for (let i = 0; i < rest.length; i += VERSION_BATCH) {
+      const answers = await Promise.all(rest.slice(i, i + VERSION_BATCH).map((sha) => this.learnVersion(entry, repo, sha)));
+      if (answers.includes(false)) return;
+    }
   }
 
   async activity(refresh = false): Promise<Activity> {
@@ -341,7 +388,9 @@ export class Service {
     const entry = this.entry(accountId);
     const watched = this.watchedList().find((w) => w.accountId === accountId && w.repoId === repoId);
     const fullName = watched?.fullName ?? repoId;
-    const detail = await this.call(() => entry.provider.getRun(entry.credentials, { id: repoId, fullName }, runId));
-    return { ...detail, accountId, defaultBranch: watched?.defaultBranch ?? 'main' };
+    const ref = { id: repoId, fullName };
+    const detail = await this.call(() => entry.provider.getRun(entry.credentials, ref, runId));
+    if (detail.sha) await this.learnVersion(entry, ref, detail.sha);
+    return { ...detail, accountId, defaultBranch: watched?.defaultBranch ?? 'main', version: this.versionOf(entry, ref, detail.sha) };
   }
 }

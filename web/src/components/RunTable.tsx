@@ -16,6 +16,9 @@ export function RunTable({ runs, now }: { runs: RunSummary[]; now: number }) {
           <th scope="col" className="col-branch">
             Branch
           </th>
+          <th scope="col" className="col-version">
+            Version
+          </th>
           <th scope="col" className="col-person">
             Started by
           </th>
@@ -48,6 +51,9 @@ export function RunTable({ runs, now }: { runs: RunSummary[]; now: number }) {
             <td className="col-branch">
               <span className="measured">{run.branch}</span>
               <span className="measured runs-sha">{shortSha(run.sha)}</span>
+            </td>
+            <td className="col-version" title={run.version ? `pom.xml at ${shortSha(run.sha)}` : 'No version found in pom.xml at this commit'}>
+              {run.version ? <span className="measured">{run.version}</span> : <span className="faint">–</span>}
             </td>
             <td className="col-person">{run.actor ? <span className="person">{run.actor}</span> : <span className="faint">unknown</span>}</td>
             <td>

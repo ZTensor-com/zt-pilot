@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { abortOperation, addRemote, addWorktree, bisectMark, bisectStart, cherryPick, conflictVersions, continueOperation, createTag, deleteTag, ignore, lfsInfo, merge, rebase, rebaseInteractive, rebasePlan, removeRemote, removeWorktree, renameRemote, resolveConflict, revert, setConfig, readConfig, setRemoteUrl, skipStep, submoduleAdd } from '../../server/git/advanced';
@@ -95,6 +95,45 @@ describe('merge', () => {
     await abortOperation(repo, { confirmed: true });
     expect((await status(repo)).inProgress).toBeNull();
     expect(readFileSync(join(dir, 'a.txt'), 'utf8')).toBe('main\n');
+  });
+  describe('writing your own text', () => {
+    /** A merge stopped on d/a.txt, plus a folder and a file outside the repository that a symlink could aim at. */
+    async function conflictedInFolder() {
+      const dir = makeRepo();
+      commitFile(dir, 'd/a.txt', 'base\n', 'add d/a.txt');
+      sh(dir, 'checkout', '-q', '-b', 'side');
+      commitFile(dir, 'd/a.txt', 'side\n', 'side change');
+      sh(dir, 'checkout', '-q', 'main');
+      commitFile(dir, 'd/a.txt', 'main\n', 'main change');
+      const repo = await open(dir);
+      await merge(repo, 'side');
+      const outside = tempDir('ztp-outside-');
+      write(outside, 'a.txt', 'untouched\n');
+      return { dir, repo, outside };
+    }
+
+    it('writes the text and stages it for a file inside a folder', async () => {
+      const { dir, repo } = await conflictedInFolder();
+      await resolveConflict(repo, 'd/a.txt', { use: 'text', text: 'both\n' });
+      expect(readFileSync(join(dir, 'd/a.txt'), 'utf8')).toBe('both\n');
+      expect((await continueOperation(repo)).stopped).toBe(false);
+    });
+
+    it('will not write through a file that has become a symlink', async () => {
+      const { dir, repo, outside } = await conflictedInFolder();
+      rmSync(join(dir, 'd/a.txt'));
+      symlinkSync(join(outside, 'a.txt'), join(dir, 'd/a.txt'));
+      await expect(resolveConflict(repo, 'd/a.txt', { use: 'text', text: 'pwned\n' })).rejects.toBeInstanceOf(InvalidName);
+      expect(readFileSync(join(outside, 'a.txt'), 'utf8')).toBe('untouched\n');
+    });
+
+    it('will not write through a folder that has become a symlink', async () => {
+      const { dir, repo, outside } = await conflictedInFolder();
+      rmSync(join(dir, 'd'), { recursive: true });
+      symlinkSync(outside, join(dir, 'd'));
+      await expect(resolveConflict(repo, 'd/a.txt', { use: 'text', text: 'pwned\n' })).rejects.toBeInstanceOf(InvalidName);
+      expect(readFileSync(join(outside, 'a.txt'), 'utf8')).toBe('untouched\n');
+    });
   });
   it('says nothing is in progress when it is not', async () => {
     const repo = await open(makeRepo());
@@ -295,6 +334,14 @@ describe('tags, remotes, settings', () => {
     await ignore(repo, '*.log');
     await ignore(repo, 'dist/');
     expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('*.log\ndist/\n');
+  });
+  it('will not write an ignore line through a .gitignore that is a symlink', async () => {
+    const dir = makeRepo();
+    const outside = tempDir('ztp-outside-');
+    write(outside, 'target', 'untouched\n');
+    symlinkSync(join(outside, 'target'), join(dir, '.gitignore'));
+    await expect(ignore(await open(dir), '*.log')).rejects.toBeInstanceOf(InvalidName);
+    expect(readFileSync(join(outside, 'target'), 'utf8')).toBe('untouched\n');
   });
 });
 

@@ -1,5 +1,5 @@
 import type { JobInfo, RunStatus } from '../../shared/types';
-import { getJson, getPaged, type HttpOptions } from './http';
+import { getJson, getPaged, getText, type HttpOptions } from './http';
 import type { Credentials, Identity, Provider, RepoBase, RepoRef, RunBase, RunDetailBase } from './types';
 
 export const GITLAB_BASE = 'https://gitlab.com';
@@ -116,6 +116,10 @@ export function createGitlabProvider(http: HttpOptions = {}): Provider {
         ...normalizeGitlabPipeline(pipeline.data, repo, { title: commit?.data?.title, actor: pipeline.data.user?.username }),
         jobs: jobs.map(normalizeGitlabJob),
       };
+    },
+
+    async fileAt(credentials, repo, ref, path): Promise<string | null> {
+      return getText(`${api(credentials)}/projects/${repo.id}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(ref)}`, headers(credentials), http);
     },
   };
 }

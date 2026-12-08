@@ -179,3 +179,81 @@ describe('one run', () => {
     await expect(service.run('acc_none', 'o/r', '55')).rejects.toBeInstanceOf(ServiceError);
   });
 });
+
+describe('the version of the repository a run was for', () => {
+  const pom = (version: string) => `<project><artifactId>a</artifactId><version>${version}</version></project>`;
+  const watch = async (github: ReturnType<typeof fakeProvider>, now?: () => number) => {
+    const made = makeService({ github, now });
+    const ada = await made.service.addAccount({ provider: 'github', token: 'ghp-ada' });
+    await made.service.setWatched(ada.id, ['o/r'], true);
+    return made;
+  };
+
+  it('is the version in pom.xml at the commit the run was for, so two runs on two commits can differ', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [run({ id: '2', sha: 'new', createdAt: '2026-12-02T10:00:00Z' }), run({ id: '1', sha: 'old', createdAt: '2026-12-01T10:00:00Z' })] },
+      poms: { new: pom('1.1.0'), old: pom('1.0.0') },
+    });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs.map((r) => [r.id, r.version])).toEqual([['2', '1.1.0'], ['1', '1.0.0']]);
+  });
+
+  it('asks once for each commit, however many runs share it, and remembers it after a refresh', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [run({ id: '3', sha: 'c1' }), run({ id: '2', sha: 'c1' }), run({ id: '1', sha: 'c1' })] },
+      poms: { c1: pom('4.0.0') },
+    });
+    const { service } = await watch(github);
+    await service.activity();
+    await service.activity(true);
+    expect(github.calls.fileAt).toEqual(['c1']);
+  });
+
+  it('has no version, and stops looking at older commits, when the newest has no pom.xml', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [run({ id: '3', sha: 'c3' }), run({ id: '2', sha: 'c2' }), run({ id: '1', sha: 'c1' })] },
+      poms: { c1: pom('1.0.0') },
+    });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs.map((r) => r.version)).toEqual([null, null, null]);
+    expect(github.calls.fileAt).toEqual(['c3']);
+  });
+
+  it('has no version for a pom.xml that does not say one', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [run({ sha: 'c1' })] }, poms: { c1: '<project><artifactId>a</artifactId></project>' } });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs[0].version).toBeNull();
+  });
+
+  it('still shows the runs, and tries that commit again next time, when the provider fails to answer', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [run({ sha: 'c1' })] },
+      poms: { c1: new ProviderError('rate-limited', 'slow down') },
+    });
+    const { service } = await watch(github);
+    const first = await service.activity();
+    expect(first.runs).toHaveLength(1);
+    expect(first.runs[0].version).toBeNull();
+    expect(first.problems).toEqual([]);
+    await service.activity(true);
+    expect(github.calls.fileAt).toEqual(['c1', 'c1']);
+  });
+
+  it('does not ask about a run that has no commit', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [run({ sha: '' })] } });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs[0].version).toBeNull();
+    expect(github.calls.fileAt).toEqual([]);
+  });
+
+  it('is on the page for one run too', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [] }, poms: { abc: pom('2.5.0') } });
+    const { service } = await watch(github);
+    const ada = (await service.state()).accounts[0];
+    expect((await service.run(ada.id, 'o/r', '55')).version).toBe('2.5.0');
+  });
+});

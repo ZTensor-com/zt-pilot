@@ -56,6 +56,7 @@ export function WorkflowTable({ rows, accounts, now }: { rows: WorkflowRow[]; ac
                 </span>
                 <span className="ledger-meta">
                   <span className="measured">{latest.branch}</span>
+                  {latest.version && <span className="measured" title="Version in pom.xml for the latest run">{latest.version}</span>}
                   {latest.actor && <span className="person">{latest.actor}</span>}
                 </span>
               </td>

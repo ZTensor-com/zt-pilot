@@ -14,27 +14,44 @@ const WORDS: Record<number, [ProviderError['code'], string]> = {
   429: ['rate-limited', 'The provider is rate limiting this token.'],
 };
 
-/** GET one JSON document. Failures become a ProviderError with words a person can act on. */
-export async function getJson<T>(url: string, headers: Record<string, string>, options: HttpOptions = {}): Promise<{ data: T; headers: Headers }> {
+/** The most text taken from one file. A pom.xml is a few kilobytes; anything near this is not what was asked for. */
+const MAX_TEXT = 1_000_000;
+
+async function request(url: string, headers: Record<string, string>, options: HttpOptions, accept: string, tolerate404 = false): Promise<Response | null> {
   const doFetch = options.fetch ?? fetch;
   let response: Response;
   try {
-    response = await doFetch(url, { headers: { accept: 'application/json', ...headers }, signal: AbortSignal.timeout(options.timeoutMs ?? 15_000) });
+    response = await doFetch(url, { headers: { accept, ...headers }, signal: AbortSignal.timeout(options.timeoutMs ?? 15_000) });
   } catch (error) {
     const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
     throw new ProviderError('network', timedOut ? 'The provider took too long to answer.' : `Could not reach the provider (${(error as Error).message}).`);
   }
+  if (tolerate404 && response.status === 404) return null;
   if (!response.ok) {
     let [code, message] = WORDS[response.status] ?? (['bad-response', `The provider answered ${response.status}.`] as [ProviderError['code'], string]);
     if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') [code, message] = WORDS[429];
     const retry = Number(response.headers.get('retry-after'));
     throw new ProviderError(code, message, Number.isFinite(retry) && retry > 0 ? retry : undefined);
   }
+  return response;
+}
+
+/** GET one JSON document. Failures become a ProviderError with words a person can act on. */
+export async function getJson<T>(url: string, headers: Record<string, string>, options: HttpOptions = {}): Promise<{ data: T; headers: Headers }> {
+  const response = (await request(url, headers, options, 'application/json'))!;
   try {
     return { data: (await response.json()) as T, headers: response.headers };
   } catch {
     throw new ProviderError('bad-response', 'The provider sent something that is not JSON.');
   }
+}
+
+/** GET one text file. Null when it is not there (or is far too big to be the file wanted); other failures are a ProviderError. */
+export async function getText(url: string, headers: Record<string, string>, options: HttpOptions = {}): Promise<string | null> {
+  const response = await request(url, headers, options, 'text/plain', true);
+  if (!response) return null;
+  const text = await response.text();
+  return text.length > MAX_TEXT ? null : text;
 }
 
 const NEXT = /<([^>]+)>;\s*rel="next"/;

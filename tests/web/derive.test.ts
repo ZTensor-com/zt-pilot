@@ -15,6 +15,7 @@ const make = (over: Partial<RunSummary> = {}): RunSummary => ({
   branch: 'main',
   defaultBranch: 'main',
   sha: 'abcdef123456',
+  version: null,
   event: 'push',
   actor: 'ada',
   status: 'success',

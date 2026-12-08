@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createGithubProvider, githubStatus, normalizeGithubJob, normalizeGithubRun } from '../../server/providers/github';
 import { createGitlabProvider, gitlabStatus, normalizeGitlabPipeline } from '../../server/providers/gitlab';
-import { getJson, getPaged } from '../../server/providers/http';
+import { getJson, getPaged, getText } from '../../server/providers/http';
 import { ProviderError } from '../../server/providers/types';
 
 const json = (body: unknown, init: ResponseInit = {}) => new Response(JSON.stringify(body), { status: 200, ...init, headers: { 'content-type': 'application/json', ...(init.headers as Record<string, string>) } });
@@ -150,5 +150,53 @@ describe('github provider', () => {
       createGithubProvider({ fetch: async () => json({ login: 'ada', name: null, avatar_url: 'a' }, { headers: scopes === null ? {} : { 'x-oauth-scopes': scopes } }) });
     expect((await make('repo, workflow').verify({ baseUrl: 'https://api.github.com', token: 't' })).scopes).toEqual(['repo', 'workflow']);
     expect((await make(null).verify({ baseUrl: 'https://api.github.com', token: 't' })).scopes).toBeNull();
+  });
+});
+
+describe('reading a file at a commit', () => {
+  const xml = '<project><version>1.0.0</version></project>';
+
+  it('github asks for the raw file at that commit, with the token, and returns its text', async () => {
+    const seen: { url: string; auth: string | null; accept: string | null }[] = [];
+    const provider = createGithubProvider({
+      fetch: async (url, init) => {
+        const h = new Headers(init?.headers);
+        seen.push({ url: String(url), auth: h.get('authorization'), accept: h.get('accept') });
+        return new Response(xml, { status: 200 });
+      },
+    });
+    expect(await provider.fileAt({ baseUrl: 'https://api.github.com', token: 'ghp-x' }, { id: 'o/r', fullName: 'o/r' }, 'abc123', 'pom.xml')).toBe(xml);
+    expect(seen).toEqual([{ url: 'https://api.github.com/repos/o/r/contents/pom.xml?ref=abc123', auth: 'Bearer ghp-x', accept: 'application/vnd.github.raw+json' }]);
+  });
+
+  it('gitlab asks for the raw file with the project id, the path encoded and the commit', async () => {
+    const seen: string[] = [];
+    const provider = createGitlabProvider({
+      fetch: async (url) => {
+        seen.push(String(url));
+        return new Response(xml, { status: 200 });
+      },
+    });
+    expect(await provider.fileAt({ baseUrl: 'https://gitlab.example.com', token: 't' }, { id: '42', fullName: 'g/p' }, 'f00', 'pom.xml')).toBe(xml);
+    expect(seen).toEqual(['https://gitlab.example.com/api/v4/projects/42/repository/files/pom.xml/raw?ref=f00']);
+  });
+
+  it('gives null when the file is not there, and still reports other failures', async () => {
+    const missing = createGithubProvider({ fetch: async () => new Response('no', { status: 404 }) });
+    expect(await missing.fileAt({ baseUrl: 'https://api.github.com', token: 't' }, { id: 'o/r', fullName: 'o/r' }, 'abc', 'pom.xml')).toBeNull();
+    const limited = createGitlabProvider({ fetch: async () => new Response('no', { status: 429 }) });
+    await expect(limited.fileAt({ baseUrl: 'https://gitlab.com', token: 't' }, { id: '1', fullName: 'g/p' }, 'abc', 'pom.xml')).rejects.toMatchObject({ code: 'rate-limited' });
+  });
+
+  it('will not take a file that is far bigger than any pom', async () => {
+    const huge = 'x'.repeat(2_000_000);
+    expect(await getText('https://x.test', {}, { fetch: async () => new Response(huge, { status: 200 }) })).toBeNull();
+  });
+
+  it('keeps a commit or path with odd characters from changing the address', async () => {
+    const seen: string[] = [];
+    const provider = createGithubProvider({ fetch: async (url) => (seen.push(String(url)), new Response('', { status: 200 })) });
+    await provider.fileAt({ baseUrl: 'https://api.github.com', token: 't' }, { id: 'o/r', fullName: 'o/r' }, 'a b&c=d', 'sub dir/pom.xml');
+    expect(seen[0]).toBe('https://api.github.com/repos/o/r/contents/sub%20dir/pom.xml?ref=a%20b%26c%3Dd');
   });
 });

@@ -46,6 +46,8 @@ export interface RunSummary {
   /** The repository's default branch, so a failure there can be told from one on a feature branch. */
   defaultBranch: string;
   sha: string;
+  /** The version in the repository's pom.xml at this commit. Null when there is no pom.xml, no version in it, or it could not be read. */
+  version: string | null;
   event: string;
   actor: string;
   status: RunStatus;

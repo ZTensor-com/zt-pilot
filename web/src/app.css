@@ -217,6 +217,7 @@ tr.row--watched > :first-child { border-left-color: var(--color-accent); }
 .runs-repo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .runs-sha { color: var(--color-muted); margin-left: var(--space-sm); }
 .runs-attempt { margin-left: var(--space-xs); }
+.col-version .measured { display: inline-block; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .col-branch .measured { display: inline-block; max-width: 13rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .more { display: flex; align-items: center; gap: var(--space-md); padding-block: var(--space-lg); }
 @media (hover: hover) { .runs-title:hover { text-decoration: underline; text-underline-offset: 0.2em; } }
