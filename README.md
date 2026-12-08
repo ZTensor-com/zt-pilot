@@ -70,7 +70,7 @@ How it stays safe:
 
 ## Releases
 
-Installers are built by GitHub Actions, never on a laptop. Push a tag that matches the version in `package.json` (for example `v0.2.0`) and `.github/workflows/release.yml` builds the macOS app and attaches it to a **draft** release. Publishing the draft is what lets installed copies find the update, and they can read it only if the repository is public (or the releases are hosted somewhere they can reach).
+Installers are built by GitHub Actions, never on a laptop. To release: set `version` in `package.json`, add a `## [version]` section to `CHANGELOG.md`, commit, then push a tag that matches (for example `v0.2.0`). `.github/workflows/release.yml` builds the macOS app and attaches it to a **draft** release whose notes are that section of the changelog; it stops if the section is missing. The app is built for Apple silicon (arm64) only, as a dmg and a zip. Publishing the draft is what lets installed copies find the update, and they can read it only if the repository is public (or the releases are hosted somewhere they can reach).
 
 An installed copy looks for a newer release when it starts and every six hours, and asks once per version:
 
@@ -79,7 +79,7 @@ An installed copy looks for a newer release when it starts and every six hours, 
 
 A copy run from the source tree never checks. The build records whether it was signed, and which repository to point at, in `dist-electron/defaults.json`; a local build is always unsigned and knows no repository, so it does not check at all.
 
-Signing and notarization use these repository secrets, all optional: `CSC_LINK` (the Developer ID certificate as base64) and `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. The build counts as signed when `CSC_LINK` is set. Without it, the build is unsigned and macOS warns on first open. Set the repository variable `ZT_PILOT_DEFAULT_GITHUB_CLIENT_ID` to build in a default GitHub OAuth client ID (public by design; one saved under Settings or given at start wins over it). The packaging is configured in `electron-builder.yml`. macOS is the only platform built so far.
+Signing and notarization use these repository secrets, all optional: `CSC_LINK` (the Developer ID certificate as base64) and `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. The build counts as signed when `CSC_LINK` is set. Without it, the build is unsigned and macOS warns on first open. Set the repository variable `ZT_PILOT_DEFAULT_GITHUB_CLIENT_ID` to build in a default GitHub OAuth client ID (public by design; one saved under Settings or given at start wins over it). The packaging is configured in `electron-builder.yml`. macOS on Apple silicon is the only platform built so far. The CI workflow (`.github/workflows/ci.yml`, type check, tests and build on every push and pull request) runs on Linux.
 
 ## Where things are kept
 
