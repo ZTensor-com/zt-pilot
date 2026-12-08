@@ -1,0 +1,30 @@
+[
+ {
+  "shape": "app screen",
+  "theme": "console",
+  "axes": "dark/grotesk-sans/chromatic-amber",
+  "hero": "none (app screen)",
+  "nav": "top bar, wordmark and three tabs, refresh at the tail",
+  "footer": "none",
+  "imagery": "none, bars drawn from run data",
+  "photos": [],
+  "entry": "the readings strip, then the ledger",
+  "fingerprint": "console graphite, amber for a person, cool for measured, ledger rows with run-strip bars",
+  "sections": [
+   "readings",
+   "ledger",
+   "runs",
+   "run page",
+   "repositories",
+   "accounts"
+  ],
+  "signature": "the ledger: one row per workflow, last runs drawn as bars as tall as they took",
+  "waived": [
+   "F4 seg pressed state is a soft tint, not a filled primary",
+   "Accounts scope text flagged as success message, it is static copy"
+  ],
+  "prompt": "multi-account GitHub and GitLab workflow run dashboard, read-only",
+  "date": "2026-12-08",
+  "mode": "build"
+ }
+]

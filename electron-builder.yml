@@ -1,0 +1,29 @@
+# How the installers are made. They are built by .github/workflows/release.yml on GitHub, never on a laptop.
+appId: com.ztensor.pilot
+productName: ZT Pilot
+copyright: ZTensor
+directories:
+  output: release
+  buildResources: build
+files:
+  - package.json
+  - dist-electron/**
+  - web/dist/**
+  - "!**/*.map"
+asar: true
+publish:
+  provider: github
+  releaseType: draft
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  # Signing and notarization use the Apple secrets the workflow passes in. Without them the build is unsigned.
+  notarize: true
+dmg:
+  sign: false

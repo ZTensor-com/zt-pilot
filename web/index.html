@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="description" content="Watch the GitHub Actions workflows and GitLab pipelines of every account you use, in one place." />
+    <title>ZT Pilot</title>
+    <script>
+      // Choose the colourway before the first paint, so a light page never flashes dark. Kept in step with web/src/theme.ts.
+      (function () {
+        var root = document.documentElement;
+        try {
+          var saved = localStorage.getItem('zt-pilot-theme');
+          var light = saved === 'light' || (saved !== 'dark' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+          root.setAttribute('data-theme', light ? 'light' : 'dark');
+        } catch (error) {
+          root.setAttribute('data-theme', 'dark');
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,116 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { defaultHome } from '../server/store';
+import { isAppUrl, isSafeExternal, newToken } from './policy';
+import { startServer, type RunningServer } from './server';
+import { startUpdates } from './updater';
+
+const smoke = process.env.ZT_PILOT_SMOKE === '1';
+const token = newToken();
+let server: RunningServer | undefined;
+let main: BrowserWindow | undefined;
+
+function open(origin: string): BrowserWindow {
+  const window = new BrowserWindow({
+    width: 1360,
+    height: 880,
+    minWidth: 900,
+    minHeight: 600,
+    show: !smoke,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#14181c' : '#f9fafb',
+    webPreferences: {
+      preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      additionalArguments: [`--zt-token=${token}`],
+    },
+  });
+  // A page can only stay inside the app. Anything else is refused, and handed to the system browser if it is a plain https address.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (isSafeExternal(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  window.webContents.on('will-navigate', (event, url) => {
+    if (isAppUrl(url, origin)) return;
+    event.preventDefault();
+    if (isSafeExternal(url)) void shell.openExternal(url);
+  });
+  void window.loadURL(origin);
+  return window;
+}
+
+/** Checks the pieces a unit test cannot: the real window, its isolation, and the token reaching the page and nowhere else. */
+async function runSmoke(origin: string, window: BrowserWindow): Promise<void> {
+  const fail = (reason: string) => {
+    console.error(`SMOKE FAIL: ${reason}`);
+    app.exit(1);
+  };
+  try {
+    const without = await fetch(`${origin}/api/state`);
+    if (without.status !== 401) return fail(`/api/state without the token answered ${without.status}, not 401`);
+    const withToken = await fetch(`${origin}/api/state`, { headers: { authorization: `Bearer ${token}` } });
+    if (withToken.status !== 200) return fail(`/api/state with the token answered ${withToken.status}, not 200`);
+    await new Promise<void>((resolve) => window.webContents.once('did-finish-load', () => resolve()));
+    const page = JSON.parse(await window.webContents.executeJavaScript(`JSON.stringify({ href: location.href, token: window.ztPilot && window.ztPilot.token, require: typeof require, process: typeof process, pick: typeof (window.ztPilot && window.ztPilot.pickFolder) })`)) as { href: string; token?: string; require: string; process: string; pick: string };
+    if (page.href.includes(token)) return fail('the token is in the page address');
+    if (!page.token || page.token !== token) return fail('the page did not get the token');
+    if (page.require !== 'undefined' || page.process !== 'undefined') return fail('the page can reach Node');
+    if (page.pick !== 'function') return fail('the folder picker is not exposed');
+    console.log(`SMOKE OK (electron ${process.versions.electron}, node ${process.versions.node})`);
+    app.exit(0);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (main?.isMinimized()) main.restore();
+    main?.focus();
+  });
+
+  ipcMain.handle('zt:pick-folder', async (event) => {
+    if (!server || !isAppUrl(event.senderFrame?.url ?? '', server.origin)) return null;
+    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+    const result = await dialog.showOpenDialog(parent!, { properties: ['openDirectory', 'createDirectory'] });
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  });
+  ipcMain.handle('zt:reveal', (event, target: unknown) => {
+    if (!server || !isAppUrl(event.senderFrame?.url ?? '', server.origin)) return false;
+    if (typeof target !== 'string' || !path.isAbsolute(target)) return false;
+    shell.showItemInFolder(target);
+    return true;
+  });
+
+  void app.whenReady().then(async () => {
+    server = await startServer({ home: defaultHome(), staticDir: path.join(app.getAppPath(), 'web/dist'), token });
+    main = open(server.origin);
+    main.on('closed', () => (main = undefined));
+    if (smoke) await runSmoke(server.origin, main);
+    else startUpdates();
+  });
+
+  // On macOS closing the window leaves the app running with no window; the Dock icon brings one back.
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+  app.on('activate', () => {
+    if (server && BrowserWindow.getAllWindows().length === 0) {
+      main = open(server.origin);
+      main.on('closed', () => (main = undefined));
+    }
+  });
+
+  // Quitting closes the server first, once, so the port is released.
+  app.on('before-quit', (event) => {
+    if (!server) return;
+    event.preventDefault();
+    const closing = server;
+    server = undefined;
+    void closing.close().finally(() => app.quit());
+  });
+}

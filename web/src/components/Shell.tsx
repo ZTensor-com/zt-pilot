@@ -1,0 +1,47 @@
+import { Link, NavLink } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { useApp } from '../context';
+import { useNow } from '../hooks';
+import { formatAgo } from '../lib/format';
+import { Icon, Logo } from './Icon';
+
+export function Shell({ children }: { children: ReactNode }) {
+  const { updatedAt, refreshActivity, activityLoading, state } = useApp();
+  const now = useNow(5_000);
+  return (
+    <>
+      <header className="topbar">
+        <div className="container bar-inner">
+          <Link to="/" className="brand" aria-label="ZT Pilot, activity">
+            <Logo />
+            <span className="wordmark">ZT Pilot</span>
+          </Link>
+          <nav aria-label="Sections" className="tabs">
+            <NavLink to="/" end>
+              <Icon name="activity" size={16} />
+              Activity
+            </NavLink>
+            {state?.git && (
+              <NavLink to="/code">
+                <Icon name="code" size={16} />
+                Code
+              </NavLink>
+            )}
+          </nav>
+          <div className="bar-tail">
+            <span className="bar-updated" aria-live="off">
+              {updatedAt ? `Updated ${formatAgo(new Date(updatedAt).toISOString(), now)}` : activityLoading ? 'Loading' : ''}
+            </span>
+            <button type="button" className="icon-btn" aria-label={activityLoading ? 'Refreshing' : 'Refresh'} title="Refresh" onClick={() => void refreshActivity(true)} disabled={activityLoading} aria-busy={activityLoading}>
+              <Icon name="refresh" className={activityLoading ? 'icon--spin' : undefined} />
+            </button>
+            <NavLink to="/settings" className="icon-btn" aria-label="Settings" title="Settings">
+              <Icon name="settings" />
+            </NavLink>
+          </div>
+        </div>
+      </header>
+      <main className="container page">{children}</main>
+    </>
+  );
+}

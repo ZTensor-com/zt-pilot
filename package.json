@@ -1,0 +1,56 @@
+{
+  "name": "zt-pilot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "One place to watch the GitHub Actions and GitLab pipelines of every account you use.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c cyan,yellow \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "tsx watch server/main.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "tsx server/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build:electron": "node scripts/build-electron.mjs",
+    "desktop": "npm run build && npm run build:electron && electron .",
+    "desktop:smoke": "npm run build && npm run build:electron && ZT_PILOT_SMOKE=1 ZT_PILOT_HOME=$(mktemp -d) electron .",
+    "dist": "npm run build && npm run build:electron && electron-builder",
+    "dist:dir": "npm run build && npm run build:electron && electron-builder --dir"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "@fontsource/atkinson-hyperlegible-mono": "^5.3.1",
+    "@fontsource/host-grotesk": "^5.3.1",
+    "electron-updater": "^6.8.11",
+    "fastify": "^5.12.8",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.30.6",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/node": "^26.6.11",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "jsdom": "^29.1.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "main": "dist-electron/main.mjs",
+  "author": "ZTensor"
+}
