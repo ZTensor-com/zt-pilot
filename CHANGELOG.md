@@ -5,6 +5,16 @@ so a version needs its section here before its tag is pushed.
 
 ## [Unreleased]
 
+## [Unreleased]
+
+## [0.2.1] - 2026-12-09
+
+### Fixed
+
+- The unsigned 0.2.0 installer opened as "ZT Pilot is damaged and can't be opened", because only one binary carried
+  Electron's own signature and the rest of the app was not sealed. Unsigned builds are now ad-hoc signed as a whole, so
+  macOS asks to confirm the developer instead (System Settings, Privacy & Security, Open Anyway).
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

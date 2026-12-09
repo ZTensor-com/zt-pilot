@@ -82,13 +82,20 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          EXTRA=()
           if [ -z "${CSC_LINK}" ]; then
-            echo "No signing certificate is set: building unsigned."
+            echo "No signing certificate is set: building with an ad-hoc signature."
             # An unset secret arrives as an empty string, and electron-builder reads an empty CSC_LINK as a file path
             # (the project folder), so these must not exist at all rather than be empty.
             unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
             export CSC_IDENTITY_AUTO_DISCOVERY=false
+            # Left completely unsigned, the app keeps only Electron's own signature on one binary, which does not cover
+            # the rest of the bundle, and macOS says it is "damaged" with no way to open it. An ad-hoc signature seals the
+            # whole bundle, so macOS says the developer is unidentified instead, which Settings, Privacy & Security can
+            # open ("Open Anyway"). The hardened runtime is for notarized builds and stops an ad-hoc one loading its frameworks.
+            EXTRA=(-c.mac.identity=- -c.mac.notarize=false -c.mac.hardenedRuntime=false)
           fi
           npx electron-builder --mac --publish always \
             -c.publish.owner="${GITHUB_REPOSITORY_OWNER}" \
-            -c.publish.repo="${GITHUB_REPOSITORY#*/}"
+            -c.publish.repo="${GITHUB_REPOSITORY#*/}" \
+            "${EXTRA[@]}"
