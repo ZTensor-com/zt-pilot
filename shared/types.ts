@@ -142,6 +142,56 @@ export interface PullRequests {
   watched: number;
 }
 
+/** The newest run on one branch, whatever its workflow. */
+export interface BranchRun {
+  id: string;
+  workflow: string;
+  status: RunStatus;
+  createdAt: string;
+  url: string;
+}
+
+/** The open pull request (merge request) whose changes are on one branch. */
+export interface BranchPull {
+  number: number;
+  title: string;
+  url: string;
+  draft: boolean;
+  checks: ChecksState;
+  review: ReviewState;
+}
+
+/** One branch of a repository. What could not be read is null, never a guess. */
+export interface BranchInfo {
+  name: string;
+  sha: string;
+  isDefault: boolean;
+  protected: boolean;
+  committedAt: string | null;
+  author: string | null;
+  subject: string | null;
+  /** The version the repository's own files give at this branch's newest commit. */
+  version: string | null;
+  /** Commits on this branch that the default branch does not have, and the other way round. Null for the default branch itself. */
+  ahead: number | null;
+  behind: number | null;
+  run: BranchRun | null;
+  pull: BranchPull | null;
+}
+
+export interface RepoBranches {
+  accountId: string;
+  repoId: string;
+  repoName: string;
+  defaultBranch: string;
+  /** The default branch first, then the newest commit first. */
+  branches: BranchInfo[];
+  /** There were more branches than are listed. */
+  truncated: boolean;
+  /** Every branch was asked for. False when only the default branch was. */
+  complete: boolean;
+}
+
 export interface AppState {
   /** The Code view (local repositories and Git) is available. True only in the desktop app. */
   git: boolean;

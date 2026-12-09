@@ -7,7 +7,7 @@ import type { AccountInfo, AppState, RepoInfo } from '../../shared/types';
 import type { Api } from '../../web/src/api';
 import { AppProvider } from '../../web/src/context';
 import { Accounts } from '../../web/src/pages/Accounts';
-import { Repositories } from '../../web/src/pages/Repositories';
+import { WatchRepositories } from '../../web/src/pages/WatchRepositories';
 
 afterEach(() => {
   cleanup();
@@ -88,10 +88,10 @@ describe('Accounts', () => {
   });
 });
 
-describe('Repositories', () => {
+describe('Watching repositories', () => {
   it('ticks a repository at once and puts the tick back when the server cannot keep it', async () => {
     const setWatched = vi.fn().mockRejectedValue(new Error('Could not save.'));
-    mount(fakeApi({ setWatched }), <Repositories />);
+    mount(fakeApi({ setWatched }), <WatchRepositories />);
     const box = await screen.findByRole('checkbox', { name: 'Watch octo/one' });
     expect(box).not.toBeChecked();
     await userEvent.click(box);
@@ -102,7 +102,7 @@ describe('Repositories', () => {
 
   it('keeps the tick when the server saves it', async () => {
     const api = fakeApi();
-    mount(api, <Repositories />);
+    mount(api, <WatchRepositories />);
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Watch octo/two' }));
     await waitFor(() => expect(api.setWatched).toHaveBeenCalledWith('a1', ['octo/two'], true));
     expect(screen.getByRole('checkbox', { name: 'Watch octo/two' })).toBeChecked();

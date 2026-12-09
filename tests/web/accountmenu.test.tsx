@@ -23,7 +23,7 @@ const pull = (id: string, accountId: string): PullRequest => ({
   checks: 'none', review: 'none', url: 'https://x.test/p', createdAt: '2026-12-08T10:00:00Z', updatedAt: '2026-12-08T11:00:00Z',
 });
 
-function open(path = '/?view=runs', accounts = [octo, cy], over: Partial<Api> = {}) {
+function open(path = '/activity?view=runs', accounts = [octo, cy], over: Partial<Api> = {}) {
   const api = {
     state: vi.fn().mockResolvedValue(stateOf(accounts)),
     activity: vi.fn().mockResolvedValue(activity),
@@ -52,24 +52,24 @@ afterEach(() => {
 
 describe('the account menu', () => {
   it('replaces the settings button, and shows the picture of the account you are looking at', async () => {
-    open('/?view=runs', [octo]);
+    open('/activity?view=runs', [octo]);
     const button = await menuButton();
     expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
     expect(within(button).getByRole('presentation', { hidden: true })).toHaveAttribute('src', 'https://avatars.test/octo.png');
   });
 
   it('draws a pattern of its own from the name when the account has no picture, the same one every time', async () => {
-    open('/?view=runs', [cy]);
+    open('/activity?view=runs', [cy]);
     const first = (await menuButton()).querySelector('svg.avatar')?.innerHTML;
     expect(first).toBeTruthy();
     expect((await menuButton()).querySelector('img')).toBeNull();
     cleanup();
-    open('/?view=runs', [cy]);
+    open('/activity?view=runs', [cy]);
     expect((await menuButton()).querySelector('svg.avatar')?.innerHTML).toBe(first);
   });
 
   it('draws the pattern instead when the picture cannot be loaded', async () => {
-    open('/?view=runs', [octo]);
+    open('/activity?view=runs', [octo]);
     const button = await menuButton();
     const img = button.querySelector('img')!;
     expect(img).toBeTruthy();
@@ -126,7 +126,7 @@ describe('the account menu', () => {
 
   it('does not hide a workflow you opened from another account', async () => {
     window.localStorage.setItem(SCOPE_KEY, 'a2');
-    open('/?view=runs&account=a1&repo=ra1&workflow=CI');
+    open('/activity?view=runs&account=a1&repo=ra1&workflow=CI');
     await screen.findAllByRole('link', { name: /^Change \d/ });
     expect(titles()).toEqual(['Change 2', 'Change 1']);
   });
@@ -147,7 +147,7 @@ describe('the account menu', () => {
   });
 
   it('offers to sign out the only account there is, and nothing to sign out when looking at all of several', async () => {
-    open('/?view=runs', [octo]);
+    open('/activity?view=runs', [octo]);
     await userEvent.click(await menuButton());
     expect(screen.getByRole('menuitem', { name: 'Sign out of octo' })).toBeInTheDocument();
     cleanup();
@@ -158,7 +158,7 @@ describe('the account menu', () => {
 
   it('shows the error when signing out fails, and keeps the account', async () => {
     window.localStorage.setItem(SCOPE_KEY, 'a2');
-    open('/?view=runs', [octo, cy], { removeAccount: vi.fn().mockRejectedValue(new Error('The disk is full.')) });
+    open('/activity?view=runs', [octo, cy], { removeAccount: vi.fn().mockRejectedValue(new Error('The disk is full.')) });
     await userEvent.click(await menuButton());
     await userEvent.click(screen.getByRole('menuitem', { name: 'Sign out of cy' }));
     await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));

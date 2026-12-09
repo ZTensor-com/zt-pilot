@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export type IconName = 'activity' | 'settings' | 'refresh' | 'sun' | 'moon' | 'monitor' | 'users' | 'branch' | 'contrast' | 'code' | 'bell' | 'pull' | 'info';
+export type IconName = 'activity' | 'settings' | 'refresh' | 'sun' | 'moon' | 'monitor' | 'users' | 'branch' | 'contrast' | 'code' | 'bell' | 'pull' | 'info' | 'repo' | 'chevron';
 
 const SHAPES: Record<IconName, ReactNode> = {
   activity: <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />,
@@ -64,6 +64,12 @@ const SHAPES: Record<IconName, ReactNode> = {
     <>
       <path d="m16 18 6-6-6-6" />
       <path d="m8 6-6 6 6 6" />
+    </>
+  ),
+  chevron: <path d="m9 18 6-6-6-6" />,
+  repo: (
+    <>
+      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
     </>
   ),
   info: (

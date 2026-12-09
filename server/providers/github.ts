@@ -1,7 +1,7 @@
 import type { ChecksState, JobInfo, ReviewState, RunStatus, StepInfo } from '../../shared/types';
 import { pickVersionFiles } from '../manifest';
-import { getJson, getPaged, getText, type HttpOptions } from './http';
-import { ProviderError, type Credentials, type Identity, type Provider, type PullRequestBase, type RepoBase, type RepoRef, type RunBase, type RunDetailBase } from './types';
+import { getJson, getPaged, getText, orNull, type HttpOptions } from './http';
+import { ProviderError, type BranchBase, type CommitBrief, type Credentials, type Identity, type Provider, type PullRequestBase, type RepoBase, type RepoRef, type RunBase, type RunDetailBase } from './types';
 
 export const GITHUB_API = 'https://api.github.com';
 
@@ -112,6 +112,13 @@ export function summariseReviews(reviews: { user?: { login?: string } | null; st
 
 const PULL_BATCH = 5;
 
+/** A commit as GitHub words it (`{ sha, commit: { message, author } }`) as the short form a list shows. */
+const commitBrief = (raw: any): CommitBrief => ({
+  author: raw?.commit?.author?.name ?? raw?.author?.login ?? '',
+  subject: firstLine(raw?.commit?.message),
+  committedAt: raw?.commit?.author?.date ?? null,
+});
+
 export function createGithubProvider(http: HttpOptions = {}): Provider {
   return {
     kind: 'github',
@@ -192,6 +199,26 @@ export function createGithubProvider(http: HttpOptions = {}): Provider {
         );
       }
       return out;
+    },
+
+    async listBranches(credentials, repo, limit): Promise<BranchBase[]> {
+      const branches = await getPaged<any>(`${credentials.baseUrl}/repos/${repo.id}/branches?per_page=100`, headers(credentials), limit, { ...http, cache: credentials.cache });
+      return branches.map((b) => ({ name: b.name, sha: b.commit?.sha ?? '', protected: Boolean(b.protected), commit: null }));
+    },
+
+    async getBranch(credentials, repo, name): Promise<BranchBase | null> {
+      const found = await orNull(() => getJson<any>(`${credentials.baseUrl}/repos/${repo.id}/branches/${encodeURIComponent(name)}`, headers(credentials), http));
+      return found ? { name: found.data.name ?? name, sha: found.data.commit?.sha ?? '', protected: Boolean(found.data.protected), commit: commitBrief(found.data.commit) } : null;
+    },
+
+    async getCommit(credentials, repo, sha): Promise<CommitBrief | null> {
+      const found = await orNull(() => getJson<any>(`${credentials.baseUrl}/repos/${repo.id}/commits/${encodeURIComponent(sha)}`, headers(credentials), http));
+      return found ? commitBrief(found.data) : null;
+    },
+
+    async compare(credentials, repo, base, head): Promise<{ ahead: number; behind: number } | null> {
+      const found = await orNull(() => getJson<any>(`${credentials.baseUrl}/repos/${repo.id}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}?per_page=1`, headers(credentials), http));
+      return found ? { ahead: Number(found.data.ahead_by) || 0, behind: Number(found.data.behind_by) || 0 } : null;
     },
 
     async findVersionFiles(credentials, repo, ref): Promise<string[]> {

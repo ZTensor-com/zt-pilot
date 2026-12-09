@@ -55,3 +55,17 @@ describe('the api client and the app token', () => {
     for (const call of mock.mock.calls) expect(String(call[0])).not.toContain('t0k');
   });
 });
+
+describe('the branches call', () => {
+  it('asks for the default branch alone unless told otherwise, with the names encoded', async () => {
+    const mock = stub();
+    await api.branches('acc_1', 'o/r');
+    expect(mock.mock.calls[0][0]).toBe('/api/branches?account=acc_1&repo=o%2Fr');
+  });
+
+  it('asks for every branch, and for a fresh look, when told to', async () => {
+    const mock = stub();
+    await api.branches('acc_1', 'o/r', { all: true, refresh: true });
+    expect(mock.mock.calls[0][0]).toBe('/api/branches?account=acc_1&repo=o%2Fr&all=1&refresh=1');
+  });
+});

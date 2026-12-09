@@ -119,7 +119,7 @@ export function RunPage() {
 function Back() {
   return (
     <p className="back">
-      <Link to="/">Activity</Link>
+      <Link to="/activity">Activity</Link>
     </p>
   );
 }

@@ -468,3 +468,99 @@ describe('finding version files in a repository', () => {
     expect(asked[0]).toContain('ref=abc');
   });
 });
+
+describe('listing branches', () => {
+  const github = { baseUrl: 'https://api.github.com', token: 'ghp-x' };
+  const gitlab = { baseUrl: 'https://gitlab.com', token: 'glpat-x' };
+  const ghRepo = { id: 'o/r', fullName: 'o/r' };
+  const glRepo = { id: '7', fullName: 'g/p' };
+
+  it('github lists branches with the token and follows next links up to the limit', async () => {
+    const seen: { url: string; auth: string | null }[] = [];
+    const provider = createGithubProvider({
+      fetch: async (url, init) => {
+        seen.push({ url: String(url), auth: new Headers(init?.headers).get('authorization') });
+        return seen.length === 1
+          ? json([{ name: 'main', commit: { sha: 'a1' }, protected: true }], { headers: { link: '<https://api.github.com/page2>; rel="next"' } })
+          : json([{ name: 'feat/x', commit: { sha: 'b2' }, protected: false }]);
+      },
+    });
+    expect(await provider.listBranches(github, ghRepo, 5)).toEqual([
+      { name: 'main', sha: 'a1', protected: true, commit: null },
+      { name: 'feat/x', sha: 'b2', protected: false, commit: null },
+    ]);
+    expect(seen[0]).toEqual({ url: 'https://api.github.com/repos/o/r/branches?per_page=100', auth: 'Bearer ghp-x' });
+    expect(seen).toHaveLength(2);
+  });
+
+  it('github reads one branch with its commit, and encodes the name', async () => {
+    const seen: string[] = [];
+    const provider = createGithubProvider({
+      fetch: async (url) => (seen.push(String(url)), json({ name: 'feat/a b', protected: false, commit: { sha: 'c3', commit: { message: 'Add a thing\n\nlong body', author: { name: 'Ada', date: '2026-12-01T10:00:00Z' } } } })),
+    });
+    expect(await provider.getBranch(github, ghRepo, 'feat/a b')).toEqual({ name: 'feat/a b', sha: 'c3', protected: false, commit: { author: 'Ada', subject: 'Add a thing', committedAt: '2026-12-01T10:00:00Z' } });
+    expect(seen).toEqual(['https://api.github.com/repos/o/r/branches/feat%2Fa%20b']);
+  });
+
+  it('github gives null for a branch or a commit it does not know', async () => {
+    const provider = createGithubProvider({ fetch: async () => new Response('no', { status: 404 }) });
+    expect(await provider.getBranch(github, ghRepo, 'gone')).toBeNull();
+    expect(await provider.getCommit(github, ghRepo, 'abc')).toBeNull();
+  });
+
+  it('github still reports a failure that is not "not found"', async () => {
+    const provider = createGithubProvider({ fetch: async () => new Response('no', { status: 429 }) });
+    await expect(provider.getBranch(github, ghRepo, 'main')).rejects.toMatchObject({ code: 'rate-limited' });
+  });
+
+  it('github reads a commit by its sha', async () => {
+    const seen: string[] = [];
+    const provider = createGithubProvider({ fetch: async (url) => (seen.push(String(url)), json({ sha: 'c3', commit: { message: 'Fix it', author: { name: 'Bob', date: '2026-12-02T10:00:00Z' } } })) });
+    expect(await provider.getCommit(github, ghRepo, 'c3')).toEqual({ author: 'Bob', subject: 'Fix it', committedAt: '2026-12-02T10:00:00Z' });
+    expect(seen).toEqual(['https://api.github.com/repos/o/r/commits/c3']);
+  });
+
+  it('github counts how far a branch is ahead of and behind another, by commit', async () => {
+    const seen: string[] = [];
+    const provider = createGithubProvider({ fetch: async (url) => (seen.push(String(url)), json({ ahead_by: 3, behind_by: 1, commits: [] })) });
+    expect(await provider.compare(github, ghRepo, 'base1', 'head2')).toEqual({ ahead: 3, behind: 1 });
+    expect(seen).toEqual(['https://api.github.com/repos/o/r/compare/base1...head2?per_page=1']);
+    const missing = createGithubProvider({ fetch: async () => new Response('no', { status: 404 }) });
+    expect(await missing.compare(github, ghRepo, 'a', 'b')).toBeNull();
+  });
+
+  it('gitlab lists branches with their commit in one request', async () => {
+    const seen: string[] = [];
+    const provider = createGitlabProvider({
+      fetch: async (url) => (seen.push(String(url)), json([{ name: 'main', protected: true, commit: { id: 'a1', author_name: 'Ada', title: 'Start', committed_date: '2026-12-01T10:00:00Z' } }])),
+    });
+    expect(await provider.listBranches(gitlab, glRepo, 10)).toEqual([{ name: 'main', sha: 'a1', protected: true, commit: { author: 'Ada', subject: 'Start', committedAt: '2026-12-01T10:00:00Z' } }]);
+    expect(seen).toEqual(['https://gitlab.com/api/v4/projects/7/repository/branches?per_page=100']);
+  });
+
+  it('gitlab reads one branch and one commit, and encodes the branch name', async () => {
+    const seen: string[] = [];
+    const provider = createGitlabProvider({
+      fetch: async (url) => {
+        seen.push(String(url));
+        return String(url).includes('/branches/')
+          ? json({ name: 'feat/x', protected: false, commit: { id: 'b2', author_name: 'Bob', title: 'Work', committed_date: '2026-12-02T10:00:00Z' } })
+          : json({ id: 'b2', author_name: 'Bob', title: 'Work', committed_date: '2026-12-02T10:00:00Z' });
+      },
+    });
+    expect(await provider.getBranch(gitlab, glRepo, 'feat/x')).toMatchObject({ name: 'feat/x', sha: 'b2' });
+    expect(await provider.getCommit(gitlab, glRepo, 'b2')).toEqual({ author: 'Bob', subject: 'Work', committedAt: '2026-12-02T10:00:00Z' });
+    expect(seen).toEqual(['https://gitlab.com/api/v4/projects/7/repository/branches/feat%2Fx', 'https://gitlab.com/api/v4/projects/7/repository/commits/b2']);
+  });
+
+  it('gitlab counts ahead and behind with two compares of commit lists', async () => {
+    const seen: string[] = [];
+    const provider = createGitlabProvider({
+      fetch: async (url) => (seen.push(String(url)), json({ commits: String(url).includes('from=head2') ? [{}] : [{}, {}] })),
+    });
+    expect(await provider.compare(gitlab, glRepo, 'base1', 'head2')).toEqual({ ahead: 2, behind: 1 });
+    expect(seen).toEqual(['https://gitlab.com/api/v4/projects/7/repository/compare?from=base1&to=head2', 'https://gitlab.com/api/v4/projects/7/repository/compare?from=head2&to=base1']);
+    const missing = createGitlabProvider({ fetch: async () => new Response('no', { status: 404 }) });
+    expect(await missing.compare(gitlab, glRepo, 'a', 'b')).toBeNull();
+  });
+});

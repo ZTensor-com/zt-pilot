@@ -1,22 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { ChecksState, PullRequest, PullRequests, ReviewState } from '../../../shared/types';
+import type { PullRequest, PullRequests } from '../../../shared/types';
 import { messageOf } from '../api';
 import { Empty, ErrorBlock, SkeletonRows } from '../components/States';
 import { useApp } from '../context';
 import { useNow } from '../hooks';
 import { count, formatAgo, PROVIDER_WORD } from '../lib/format';
+import { CHECKS, REVIEW } from '../lib/words';
 
-const CHECKS: Record<Exclude<ChecksState, 'none'>, { word: string; chip: string }> = {
-  passing: { word: 'Passing', chip: 'success' },
-  failing: { word: 'Failing', chip: 'failed' },
-  pending: { word: 'Running', chip: 'running' },
-};
-const REVIEW: Record<Exclude<ReviewState, 'none'>, { word: string; chip: string }> = {
-  approved: { word: 'Approved', chip: 'success' },
-  'changes-requested': { word: 'Changes requested', chip: 'failed' },
-  'review-required': { word: 'Review needed', chip: 'waiting' },
-};
 const POLL_MS = 60_000;
 
 /** The open pull requests of the watched repositories, to read. Merging and reviewing stay on the provider's site, one click away. */

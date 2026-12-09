@@ -1,7 +1,7 @@
 import type { ChecksState, JobInfo, ReviewState, RunStatus } from '../../shared/types';
 import { pickVersionFiles } from '../manifest';
-import { getJson, getPaged, getText, type HttpOptions } from './http';
-import { ProviderError, type Credentials, type Identity, type Provider, type PullRequestBase, type RepoBase, type RepoRef, type RunBase, type RunDetailBase } from './types';
+import { getJson, getPaged, getText, orNull, type HttpOptions } from './http';
+import { ProviderError, type BranchBase, type CommitBrief, type Credentials, type Identity, type Provider, type PullRequestBase, type RepoBase, type RepoRef, type RunBase, type RunDetailBase } from './types';
 
 export const GITLAB_BASE = 'https://gitlab.com';
 
@@ -88,6 +88,15 @@ const mergeStatusChecks = (detailed: string): ChecksState => (detailed === 'ci_s
 /** The list does not say who approved, so the most it can say is that approval or changes are wanted. */
 const mergeStatusReview = (detailed: string): ReviewState => (detailed === 'not_approved' ? 'review-required' : detailed === 'requested_changes' ? 'changes-requested' : 'none');
 
+/** A commit as GitLab words it, as the short form a list shows. */
+const commitBrief = (raw: any): CommitBrief => ({
+  author: raw?.author_name ?? '',
+  subject: (raw?.title ?? '').split('\n')[0].trim(),
+  committedAt: raw?.committed_date ?? raw?.created_at ?? null,
+});
+
+const branchOf = (raw: any): BranchBase => ({ name: raw.name, sha: raw.commit?.id ?? '', protected: Boolean(raw.protected), commit: raw.commit ? commitBrief(raw.commit) : null });
+
 export function createGitlabProvider(http: HttpOptions = {}): Provider {
   return {
     kind: 'gitlab',
@@ -154,6 +163,28 @@ export function createGitlabProvider(http: HttpOptions = {}): Provider {
           review: mergeStatusReview(detailed),
         };
       });
+    },
+
+    async listBranches(credentials, repo, limit): Promise<BranchBase[]> {
+      const branches = await getPaged<any>(`${api(credentials)}/projects/${repo.id}/repository/branches?per_page=100`, headers(credentials), limit, { ...http, cache: credentials.cache });
+      return branches.map(branchOf);
+    },
+
+    async getBranch(credentials, repo, name): Promise<BranchBase | null> {
+      const found = await orNull(() => getJson<any>(`${api(credentials)}/projects/${repo.id}/repository/branches/${encodeURIComponent(name)}`, headers(credentials), http));
+      return found ? branchOf(found.data) : null;
+    },
+
+    async getCommit(credentials, repo, sha): Promise<CommitBrief | null> {
+      const found = await orNull(() => getJson<any>(`${api(credentials)}/projects/${repo.id}/repository/commits/${encodeURIComponent(sha)}`, headers(credentials), http));
+      return found ? commitBrief(found.data) : null;
+    },
+
+    async compare(credentials, repo, base, head): Promise<{ ahead: number; behind: number } | null> {
+      // GitLab lists the commits between two refs but does not count them, so each direction is one request.
+      const between = (from: string, to: string) => getJson<any>(`${api(credentials)}/projects/${repo.id}/repository/compare?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, headers(credentials), http);
+      const found = await orNull(() => Promise.all([between(base, head), between(head, base)]));
+      return found ? { ahead: (found[0].data.commits ?? []).length, behind: (found[1].data.commits ?? []).length } : null;
     },
 
     async findVersionFiles(credentials, repo, ref): Promise<string[]> {

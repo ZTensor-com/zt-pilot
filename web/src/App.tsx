@@ -10,6 +10,7 @@ import { Appearance } from './pages/Appearance';
 import { Notifications } from './pages/Notifications';
 import { Pulls } from './pages/Pulls';
 import { Repositories } from './pages/Repositories';
+import { WatchRepositories } from './pages/WatchRepositories';
 import { RunPage } from './pages/RunPage';
 import { Settings } from './pages/Settings';
 import { ErrorBlock } from './components/States';
@@ -36,11 +37,12 @@ export function App() {
       <OpenFromNotification />
       {stateError && <ErrorBlock message={stateError} onRetry={() => void reloadState()} />}
       <Routes>
-        <Route path="/" element={<Activity />} />
+        <Route path="/" element={<Repositories />} />
+        <Route path="/activity" element={<Activity />} />
         <Route path="/settings" element={<Settings />}>
           <Route index element={<Navigate to="accounts" replace />} />
           <Route path="accounts" element={<Accounts />} />
-          <Route path="repositories" element={<Repositories />} />
+          <Route path="repositories" element={<WatchRepositories />} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="appearance" element={<Appearance />} />
           <Route path="about" element={<About />} />

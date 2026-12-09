@@ -99,10 +99,10 @@ describe('the Pull requests page', () => {
     expect(await screen.findByRole('link', { name: 'Add a thing' })).toBeInTheDocument();
   });
 
-  it('is a tab in the header, and the ones for activity and Git stay', async () => {
+  it('is a tab in the header, after the ones for repositories and activity, and Git stays', async () => {
     open(vi.fn().mockResolvedValue(result()), { ...state, git: true });
     const nav = within(await screen.findByRole('navigation', { name: 'Sections' }));
-    expect(nav.getAllByRole('link').map((a) => a.textContent?.trim())).toEqual(['Activity', 'Pull requests', 'Git']);
+    expect(nav.getAllByRole('link').map((a) => a.textContent?.trim())).toEqual(['Repositories', 'Activity', 'Pull requests', 'Git']);
   });
 
   it('asks for a fresh answer when the page is opened again by the refresh button', async () => {

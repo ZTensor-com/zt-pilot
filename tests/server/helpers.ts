@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { JobInfo, ProviderKind } from '../../shared/types';
-import { ProviderError, type Provider, type PullRequestBase, type RunBase } from '../../server/providers/types';
+import { ProviderError, type BranchBase, type CommitBrief, type Provider, type PullRequestBase, type RunBase } from '../../server/providers/types';
 import type { GithubDeviceApi } from '../../server/oauth';
 import { pickVersionFiles } from '../../server/manifest';
 import { Service } from '../../server/service';
@@ -45,9 +45,15 @@ export function fakeProvider(
     pulls?: Record<string, PullRequestBase[] | ProviderError>;
     /** Every file path in a commit's tree, for finding version files in folders. A ProviderError is thrown. */
     tree?: Record<string, string[] | ProviderError>;
+    /** The branches of a repository by repository id. A ProviderError is thrown. */
+    branches?: Record<string, BranchBase[] | ProviderError>;
+    /** What a commit says, by commit. A commit that is not listed is not found (null); a ProviderError is thrown. */
+    commits?: Record<string, CommitBrief | ProviderError>;
+    /** How far a commit is ahead and behind another, by "base...head". Not listed is not found (null); a ProviderError is thrown. */
+    compares?: Record<string, { ahead: number; behind: number } | ProviderError>;
   } = {},
 ) {
-  const calls = { verify: 0, listRepos: 0, listRuns: 0, getRun: 0, fileAt: [] as string[], paths: [] as string[], listPullRequests: 0, findVersionFiles: 0 };
+  const calls = { verify: 0, listRepos: 0, listRuns: 0, getRun: 0, fileAt: [] as string[], paths: [] as string[], listPullRequests: 0, findVersionFiles: 0, listBranches: 0, getBranch: 0, getCommit: 0, compare: 0 };
   const provider: Provider = {
     kind,
     defaultBaseUrl: `https://${kind}.test`,
@@ -76,6 +82,30 @@ export function fakeProvider(
     async listPullRequests(_c, repo) {
       calls.listPullRequests++;
       const answer = script.pulls?.[repo.id] ?? [];
+      if (answer instanceof ProviderError) throw answer;
+      return answer;
+    },
+    async listBranches(_c, repo, limit) {
+      calls.listBranches++;
+      const answer = script.branches?.[repo.id] ?? [];
+      if (answer instanceof ProviderError) throw answer;
+      return answer.slice(0, limit);
+    },
+    async getBranch(_c, repo, name) {
+      calls.getBranch++;
+      const answer = script.branches?.[repo.id] ?? [];
+      if (answer instanceof ProviderError) throw answer;
+      return answer.find((b) => b.name === name) ?? null;
+    },
+    async getCommit(_c, _repo, sha) {
+      calls.getCommit++;
+      const answer = script.commits?.[sha] ?? null;
+      if (answer instanceof ProviderError) throw answer;
+      return answer;
+    },
+    async compare(_c, _repo, base, head) {
+      calls.compare++;
+      const answer = script.compares?.[`${base}...${head}`] ?? null;
       if (answer instanceof ProviderError) throw answer;
       return answer;
     },
