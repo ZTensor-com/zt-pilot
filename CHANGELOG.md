@@ -5,6 +5,8 @@ so a version needs its section here before its tag is pushed.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
 
 - **Desktop notifications and a Dock badge** (desktop app). A run that fails on its default branch or waits for
