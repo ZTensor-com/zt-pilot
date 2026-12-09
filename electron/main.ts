@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, shell } from 'electron';
 import { defaultHome } from '../server/store';
-import { isAppUrl, isSafeExternal, newToken } from './policy';
+import { cleanBadge, cleanNotice, isAppUrl, isSafeExternal, newToken } from './policy';
 import { startServer, type RunningServer } from './server';
 import { startUpdates } from './updater';
 
@@ -11,7 +11,7 @@ const token = newToken();
 let server: RunningServer | undefined;
 let main: BrowserWindow | undefined;
 
-function open(origin: string): BrowserWindow {
+function open(origin: string, path = '/'): BrowserWindow {
   const window = new BrowserWindow({
     width: 1360,
     height: 880,
@@ -37,7 +37,7 @@ function open(origin: string): BrowserWindow {
     event.preventDefault();
     if (isSafeExternal(url)) void shell.openExternal(url);
   });
-  void window.loadURL(origin);
+  void window.loadURL(new URL(path, origin).href);
   return window;
 }
 
@@ -53,11 +53,12 @@ async function runSmoke(origin: string, window: BrowserWindow): Promise<void> {
     const withToken = await fetch(`${origin}/api/state`, { headers: { authorization: `Bearer ${token}` } });
     if (withToken.status !== 200) return fail(`/api/state with the token answered ${withToken.status}, not 200`);
     await new Promise<void>((resolve) => window.webContents.once('did-finish-load', () => resolve()));
-    const page = JSON.parse(await window.webContents.executeJavaScript(`JSON.stringify({ href: location.href, token: window.ztPilot && window.ztPilot.token, require: typeof require, process: typeof process, pick: typeof (window.ztPilot && window.ztPilot.pickFolder) })`)) as { href: string; token?: string; require: string; process: string; pick: string };
+    const page = JSON.parse(await window.webContents.executeJavaScript(`JSON.stringify({ href: location.href, token: window.ztPilot && window.ztPilot.token, require: typeof require, process: typeof process, pick: typeof (window.ztPilot && window.ztPilot.pickFolder), notify: typeof (window.ztPilot && window.ztPilot.notify) })`)) as { href: string; token?: string; require: string; process: string; pick: string; notify: string };
     if (page.href.includes(token)) return fail('the token is in the page address');
     if (!page.token || page.token !== token) return fail('the page did not get the token');
     if (page.require !== 'undefined' || page.process !== 'undefined') return fail('the page can reach Node');
     if (page.pick !== 'function') return fail('the folder picker is not exposed');
+    if (page.notify !== 'function') return fail('notifications are not exposed');
     console.log(`SMOKE OK (electron ${process.versions.electron}, node ${process.versions.node})`);
     app.exit(0);
   } catch (error) {
@@ -84,6 +85,37 @@ if (!app.requestSingleInstanceLock()) {
     if (typeof target !== 'string' || !path.isAbsolute(target)) return false;
     shell.showItemInFolder(target);
     return true;
+  });
+
+  // A notification that is still showing must be kept, or it is collected and its click is lost.
+  const showing = new Set<Notification>();
+  ipcMain.handle('zt:notify', (event, input: unknown) => {
+    if (!server || !isAppUrl(event.senderFrame?.url ?? '', server.origin)) return false;
+    const notice = cleanNotice(input);
+    if (!notice || !Notification.isSupported()) return false;
+    const shown = new Notification({ title: notice.title, body: notice.body });
+    showing.add(shown);
+    shown.on('close', () => showing.delete(shown));
+    shown.on('click', () => {
+      showing.delete(shown);
+      if (!server) return;
+      if (main) {
+        if (main.isMinimized()) main.restore();
+        main.show();
+        main.focus();
+        main.webContents.send('zt:open', notice.path);
+      } else {
+        main = open(server.origin, notice.path);
+        main.on('closed', () => (main = undefined));
+      }
+    });
+    shown.show();
+    return true;
+  });
+  ipcMain.handle('zt:badge', (event, count: unknown) => {
+    if (!server || !isAppUrl(event.senderFrame?.url ?? '', server.origin)) return;
+    const n = cleanBadge(count);
+    app.dock?.setBadge(n > 0 ? String(n) : '');
   });
 
   void app.whenReady().then(async () => {

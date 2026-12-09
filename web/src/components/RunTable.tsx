@@ -1,11 +1,15 @@
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import type { RunSummary } from '../../../shared/types';
+import { runKey, versionChanges } from '../lib/derive';
 import { formatAgo, formatDuration, shortSha } from '../lib/format';
 import { runPath, workflowPath } from '../lib/links';
 import { StatusChip } from './StatusChip';
+import { VersionCell } from './VersionCell';
 
 /** Every run, newest first. */
 export function RunTable({ runs, now }: { runs: RunSummary[]; now: number }) {
+  const changes = useMemo(() => versionChanges(runs), [runs]);
   return (
     <table className="runs">
       <caption className="visually-hidden">Workflow runs, newest first</caption>
@@ -52,9 +56,7 @@ export function RunTable({ runs, now }: { runs: RunSummary[]; now: number }) {
               <span className="measured">{run.branch}</span>
               <span className="measured runs-sha">{shortSha(run.sha)}</span>
             </td>
-            <td className="col-version" title={run.version ? `pom.xml at ${shortSha(run.sha)}` : 'No version found in pom.xml at this commit'}>
-              {run.version ? <span className="measured">{run.version}</span> : <span className="faint">–</span>}
-            </td>
+            <VersionCell run={run} changedFrom={changes.get(runKey(run))} />
             <td className="col-person">{run.actor ? <span className="person">{run.actor}</span> : <span className="faint">unknown</span>}</td>
             <td>
               <span className="measured" title={run.createdAt}>

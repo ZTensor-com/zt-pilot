@@ -37,6 +37,7 @@ function fakeGit(over: Record<string, unknown> = {}) {
     branches: vi.fn().mockResolvedValue([{ name: 'main', sha: 'a'.repeat(40), upstream: 'origin/main', ahead: 0, behind: 0, gone: false, current: true, remote: false, subject: 'start', date: '2026-12-01T10:00:00Z' }]),
     identity: vi.fn().mockResolvedValue({ name: 'Ada', email: 'ada@example.invalid' }),
     runs: vi.fn().mockResolvedValue({}),
+    remotes: vi.fn().mockResolvedValue([]),
     pushPreview: vi.fn().mockResolvedValue({ branch: 'main', remote: 'origin', upstream: 'origin/main', commits: [], files: [], toDefaultBranch: true, workflows: [], notes: [] } satisfies PushPreview),
     operations: vi.fn().mockResolvedValue([]),
     act: vi.fn().mockResolvedValue({ ok: true, version: 2, result: null }),
@@ -73,8 +74,8 @@ const open = (path: string, api: Api) =>
 beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
-describe('the Code view is only in the desktop app', () => {
-  it('shows a Code link in the header only when the server offers Git', async () => {
+describe('the Git section is only in the desktop app', () => {
+  it('shows a Git link in the header only when the server offers Git', async () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <AppProvider api={fakeApi(fakeGit(), desktop(false))} poll={false}>
@@ -83,7 +84,7 @@ describe('the Code view is only in the desktop app', () => {
       </MemoryRouter>,
     );
     await screen.findByRole('banner');
-    expect(within(screen.getByRole('banner')).queryByRole('link', { name: /Code/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('banner')).queryByRole('link', { name: 'Git' })).not.toBeInTheDocument();
     cleanup();
     render(
       <MemoryRouter initialEntries={['/']}>
@@ -92,7 +93,9 @@ describe('the Code view is only in the desktop app', () => {
         </AppProvider>
       </MemoryRouter>,
     );
-    expect(await within(await screen.findByRole('banner')).findByRole('link', { name: /Code/ })).toHaveAttribute('href', '/code');
+    expect(await within(await screen.findByRole('banner')).findByRole('link', { name: 'Git' })).toHaveAttribute('href', '/code');
+    expect(within(screen.getByRole('banner')).queryByRole('link', { name: /Code/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('banner')).getByRole('link', { name: 'Git' })).toHaveAttribute('title', 'Commit, push, pull and branch the repositories on this Mac');
   });
 
   it('explains itself in the browser instead of calling an API that is not there', async () => {
@@ -235,6 +238,54 @@ describe('changes', () => {
   });
 });
 
+describe('open a pull request', () => {
+  const remotes = [{ name: 'origin', fetchUrl: 'https://github.com/octo/pilot.git', pushUrl: 'https://github.com/octo/pilot.git' }];
+  const show = async (st: Partial<GitStatus>, list: unknown = remotes) => {
+    const git = fakeGit({ status: vi.fn().mockResolvedValue(status(st)), remotes: vi.fn().mockResolvedValue(list) });
+    open('/code/r1/changes', fakeApi(git));
+    await screen.findByRole('button', { name: /^Push/ });
+    return git;
+  };
+
+  it('links to the provider\'s page for a branch that has been pushed, and opens it outside the app', async () => {
+    await show({ branch: 'feat/x', upstream: 'origin/feat/x', ahead: 0 });
+    const link = await screen.findByRole('link', { name: 'Open pull request' });
+    expect(link).toHaveAttribute('href', 'https://github.com/octo/pilot/compare/feat/x?expand=1');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', expect.stringContaining('noreferrer'));
+  });
+
+  it('waits until the commits are pushed, because the page would not show them', async () => {
+    await show({ branch: 'feat/x', upstream: 'origin/feat/x', ahead: 2 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('link', { name: 'Open pull request' })).not.toBeInTheDocument();
+  });
+
+  it('is not offered on main, or on a branch with no remote branch', async () => {
+    await show({ branch: 'main', upstream: 'origin/main', ahead: 0 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('link', { name: 'Open pull request' })).not.toBeInTheDocument();
+    cleanup();
+    await show({ branch: 'feat/x', upstream: null, ahead: 0 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('link', { name: 'Open pull request' })).not.toBeInTheDocument();
+  });
+
+  it('is not offered for a host that is not GitHub or GitLab', async () => {
+    await show({ branch: 'feat/x', upstream: 'origin/feat/x', ahead: 0 }, [{ name: 'origin', fetchUrl: 'https://example.com/o/r.git', pushUrl: 'https://example.com/o/r.git' }]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('link', { name: 'Open pull request' })).not.toBeInTheDocument();
+  });
+
+  it('uses the remote the branch tracks, not just the first one', async () => {
+    await show({ branch: 'feat/x', upstream: 'fork/feat/x', ahead: 0 }, [
+      { name: 'origin', fetchUrl: 'https://github.com/octo/pilot.git', pushUrl: 'https://github.com/octo/pilot.git' },
+      { name: 'fork', fetchUrl: 'https://github.com/me/pilot.git', pushUrl: 'https://github.com/me/pilot.git' },
+    ]);
+    expect(await screen.findByRole('link', { name: 'Open pull request' })).toHaveAttribute('href', 'https://github.com/me/pilot/compare/feat/x?expand=1');
+  });
+});
+
 describe('push', () => {
   const preview: PushPreview = {
     branch: 'main',
@@ -340,7 +391,7 @@ describe('a merge in progress', () => {
 
 describe('the desktop bridge', () => {
   it('fills in the folder from the system picker when the app offers one', async () => {
-    window.ztPilot = { token: 't', pickFolder: vi.fn().mockResolvedValue('/Users/me/chosen'), reveal: vi.fn() };
+    window.ztPilot = { token: 't', pickFolder: vi.fn().mockResolvedValue('/Users/me/chosen'), reveal: vi.fn(), notify: vi.fn(), setBadge: vi.fn(), onOpen: vi.fn(() => () => undefined) };
     try {
       open('/code', fakeApi(fakeGit({ repos: vi.fn().mockResolvedValue([]) })));
       await userEvent.click(await screen.findByRole('button', { name: 'Add a repository' }));

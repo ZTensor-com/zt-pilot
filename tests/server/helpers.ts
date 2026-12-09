@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { ProviderKind } from '../../shared/types';
-import { ProviderError, type Provider, type RunBase } from '../../server/providers/types';
+import type { JobInfo, ProviderKind } from '../../shared/types';
+import { ProviderError, type Provider, type PullRequestBase, type RunBase } from '../../server/providers/types';
 import type { GithubDeviceApi } from '../../server/oauth';
+import { pickVersionFiles } from '../../server/manifest';
 import { Service } from '../../server/service';
 
 export const tempHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'zt-pilot-test-'));
@@ -36,9 +37,17 @@ export function fakeProvider(
     runs?: Record<string, RunBase[] | ProviderError>;
     /** The text of pom.xml by commit. A commit that is not listed has no pom.xml; a ProviderError is thrown. */
     poms?: Record<string, string | ProviderError>;
+    /** Other files by commit, then by path, for the version files that are not pom.xml. */
+    files?: Record<string, Record<string, string | ProviderError>>;
+    /** The jobs of a run by run id. A run that is not listed has none; a ProviderError is thrown. */
+    jobs?: Record<string, JobInfo[] | ProviderError>;
+    /** Open pull requests by repository. A ProviderError is thrown. */
+    pulls?: Record<string, PullRequestBase[] | ProviderError>;
+    /** Every file path in a commit's tree, for finding version files in folders. A ProviderError is thrown. */
+    tree?: Record<string, string[] | ProviderError>;
   } = {},
 ) {
-  const calls = { verify: 0, listRepos: 0, listRuns: 0, getRun: 0, fileAt: [] as string[] };
+  const calls = { verify: 0, listRepos: 0, listRuns: 0, getRun: 0, fileAt: [] as string[], paths: [] as string[], listPullRequests: 0, findVersionFiles: 0 };
   const provider: Provider = {
     kind,
     defaultBaseUrl: `https://${kind}.test`,
@@ -58,15 +67,30 @@ export function fakeProvider(
       if (answer instanceof ProviderError) throw answer;
       return answer;
     },
-    async fileAt(_c, _repo, ref) {
+    async findVersionFiles(_c, _repo, ref) {
+      calls.findVersionFiles++;
+      const answer = script.tree?.[ref] ?? [];
+      if (answer instanceof ProviderError) throw answer;
+      return pickVersionFiles(answer);
+    },
+    async listPullRequests(_c, repo) {
+      calls.listPullRequests++;
+      const answer = script.pulls?.[repo.id] ?? [];
+      if (answer instanceof ProviderError) throw answer;
+      return answer;
+    },
+    async fileAt(_c, _repo, ref, path) {
       calls.fileAt.push(ref);
-      const answer = script.poms?.[ref];
+      calls.paths.push(`${ref}:${path}`);
+      const answer = path === 'pom.xml' ? script.poms?.[ref] : script.files?.[ref]?.[path];
       if (answer instanceof ProviderError) throw answer;
       return answer ?? null;
     },
     async getRun(_c, repo, id) {
       calls.getRun++;
-      return { ...run({ id, repoId: repo.id, repoName: repo.fullName }), jobs: [] };
+      const jobs = script.jobs?.[id] ?? [];
+      if (jobs instanceof ProviderError) throw jobs;
+      return { ...run({ id, repoId: repo.id, repoName: repo.fullName }), jobs };
     },
   };
   return { provider, calls };
@@ -79,3 +103,22 @@ export function makeService(over: { github?: ReturnType<typeof fakeProvider>; gi
   const service = new Service({ home, providers: { github: github.provider, gitlab: gitlab.provider }, now: over.now ?? (() => Date.parse('2026-12-08T12:00:00Z')), oauth: over.oauth, githubClientId: over.githubClientId, defaultGithubClientId: over.defaultGithubClientId });
   return { service, home, github, gitlab };
 }
+
+export const pull = (over: Partial<PullRequestBase> = {}): PullRequestBase => ({
+  id: '5',
+  repoId: 'o/r',
+  repoName: 'o/r',
+  provider: 'github',
+  number: 5,
+  title: 'Add a thing',
+  author: 'ada',
+  branch: 'feat/thing',
+  base: 'main',
+  draft: false,
+  createdAt: '2026-12-01T10:00:00Z',
+  updatedAt: '2026-12-02T10:00:00Z',
+  url: 'https://github.com/o/r/pull/5',
+  checks: 'passing',
+  review: 'none',
+  ...over,
+});

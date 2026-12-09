@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { firstFailure } from '../../../shared/failure';
 import type { JobInfo, RunDetail } from '../../../shared/types';
 import { messageOf } from '../api';
 import { ErrorBlock, SkeletonRows } from '../components/States';
 import { StatusChip } from '../components/StatusChip';
+import { WhyFailed } from '../components/WhyFailed';
 import { useApp } from '../context';
 import { useNow } from '../hooks';
 import { ACTIVE } from '../lib/derive';
@@ -59,6 +61,7 @@ export function RunPage() {
     );
   }
 
+  const failure = run.status === 'failed' ? firstFailure(run.jobs) : null;
   const elapsed = run.durationMs ?? (run.startedAt ? now - Date.parse(run.startedAt) : null);
   return (
     <>
@@ -91,6 +94,15 @@ export function RunPage() {
         <Fact label="Started" value={formatMoment(run.startedAt ?? run.createdAt)} measured />
         <Fact label={active ? 'Running for' : 'Took'} value={formatDuration(elapsed)} measured />
       </dl>
+
+      {failure && (
+        <section className="why-section" aria-labelledby="why-title">
+          <h2 id="why-title">Why it failed</h2>
+          <p>
+            <WhyFailed failure={failure} />
+          </p>
+        </section>
+      )}
 
       <section className="jobs-section" aria-labelledby="jobs-title">
         <h2 id="jobs-title">Jobs</h2>

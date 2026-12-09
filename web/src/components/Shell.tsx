@@ -21,10 +21,14 @@ export function Shell({ children }: { children: ReactNode }) {
               <Icon name="activity" size={16} />
               Activity
             </NavLink>
+            <NavLink to="/pulls">
+              <Icon name="pull" size={16} />
+              Pull requests
+            </NavLink>
             {state?.git && (
-              <NavLink to="/code">
-                <Icon name="code" size={16} />
-                Code
+              <NavLink to="/code" title="Commit, push, pull and branch the repositories on this Mac">
+                <Icon name="branch" size={16} />
+                Git
               </NavLink>
             )}
           </nav>

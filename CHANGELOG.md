@@ -5,7 +5,42 @@ so a version needs its section here before its tag is pushed.
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop notifications and a Dock badge** (desktop app). A run that fails on its default branch or waits for
+  approval raises a system notification; clicking it opens the run. Choose "Only what needs me", "Every result" or
+  "Off" under Settings, Notifications. The badge counts workflows failing on their default branch plus runs waiting for
+  someone. A failure in a flaky workflow stays quiet until it fails twice in a row. The window can be hidden; ZT Pilot
+  has to be running.
+- **Pull requests page.** Open pull requests (GitHub) and merge requests (GitLab) of the repositories you watch, with
+  checks, review state, branches, author and age. Read-only: each one links to the provider. In the Git section,
+  **Open pull request** opens the provider's page for a pushed branch.
+- **Why it failed.** The latest failed run of each workflow shows the job and step that failed, with a link to the
+  log, in the workflow ledger and on the run page.
+- **More version sources.** The version also comes from `package.json`, `gradle.properties`, `build.gradle(.kts)`,
+  `Cargo.toml` and `pyproject.toml` when there is no `pom.xml`. A version that changed since the run before is marked
+  with an arrow and the old version, and a SNAPSHOT on the default branch is labelled.
+- **Filters and saved views.** Filter by branch, person and version, and save a set of filters under a name.
+- **Version files in folders.** When the repository root has no version file, one request lists the tree and the
+  nearest `pom.xml`, `package.json` and so on in a subfolder is used (for example an app in `web/` or `app/`).
+  Dependency, build, example and test folders are skipped. With several in a monorepo the first by path is used.
+- **Sign in again.** When GitHub rejects a saved token, the banner on the Activity page offers "Sign in again as <account>" with the device code right there, and warns if you approve as a different account.
+- **Repositories view.** Compare repositories: the version each default branch is on and how its latest run went.
+- **Flaky workflows.** A workflow that often passes only on a retry is tagged "Flaky" and listed after the ones that
+  need a look now.
+
+### Changed
+
+- The Code section is now called **Git**, with the branch icon.
+- Fewer API calls: lists that have not changed come back as "not modified" (free on GitHub), version files are asked
+  for one file per repository once the right one is known, and a repository with none is left alone for an hour.
+  Notifications keep polling while the window is hidden.
+
 ### Fixed
+
+- A GitHub run's duration was measured to its last update, which GitHub moves months later for old runs. Usual time
+  showed thousands of hours and "faster lately" was nonsense. A span longer than the 35 days a run can last is now
+  treated as unknown.
 
 - A release could end up split across two draft releases for the same version, with the dmg in one and the rest in the
   other. The release workflow now creates the draft first, with the changelog as its notes, and the installers are

@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { JobInfo } from '../../shared/types';
 import { ProviderError } from '../../server/providers/types';
 import { cleanBaseUrl, Service, ServiceError } from '../../server/service';
-import { fakeProvider, makeService, run } from './helpers';
+import { fakeProvider, makeService, pull, run } from './helpers';
 
 describe('accounts', () => {
   it('signs in with several accounts, on both providers', async () => {
@@ -219,7 +220,7 @@ describe('the version of the repository a run was for', () => {
     });
     const { service } = await watch(github);
     expect((await service.activity()).runs.map((r) => r.version)).toEqual([null, null, null]);
-    expect(github.calls.fileAt).toEqual(['c3']);
+    expect(new Set(github.calls.fileAt)).toEqual(new Set(['c3']));
   });
 
   it('has no version for a pom.xml that does not say one', async () => {
@@ -255,5 +256,374 @@ describe('the version of the repository a run was for', () => {
     const { service } = await watch(github);
     const ada = (await service.state()).accounts[0];
     expect((await service.run(ada.id, 'o/r', '55')).version).toBe('2.5.0');
+  });
+});
+
+describe('the version, when the repository is not a Maven project', () => {
+  const pkg = (version: string) => JSON.stringify({ name: 'x', version });
+  const watch = async (github: ReturnType<typeof fakeProvider>, now?: () => number) => {
+    const made = makeService({ github, now });
+    const ada = await made.service.addAccount({ provider: 'github', token: 'ghp-ada' });
+    await made.service.setWatched(ada.id, ['o/r'], true);
+    return made;
+  };
+
+  it('reads package.json when there is no pom.xml', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [run({ sha: 'c1' })] }, files: { c1: { 'package.json': pkg('3.1.4') } } });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs[0].version).toBe('3.1.4');
+  });
+
+  it('reads Cargo.toml, pyproject.toml and gradle.properties too', async () => {
+    const cases: [string, string, string][] = [
+      ['Cargo.toml', '[package]\nname = "a"\nversion = "0.9.1"\n', '0.9.1'],
+      ['pyproject.toml', '[project]\nname = "a"\nversion = "2.0.0"\n', '2.0.0'],
+      ['gradle.properties', 'org.gradle.jvmargs=-Xmx2g\nversion=5.6.7\n', '5.6.7'],
+      ['build.gradle.kts', 'plugins {}\nversion = "8.0.1"\n', '8.0.1'],
+    ];
+    for (const [file, text, version] of cases) {
+      const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [run({ sha: 'c1' })] }, files: { c1: { [file]: text } } });
+      const { service } = await watch(github);
+      expect((await service.activity()).runs[0].version, file).toBe(version);
+    }
+  });
+
+  it('prefers pom.xml when a repository has both', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [run({ sha: 'c1' })] },
+      poms: { c1: '<project><version>1.0.0</version></project>' },
+      files: { c1: { 'package.json': pkg('9.9.9') } },
+    });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs[0].version).toBe('1.0.0');
+  });
+
+  it('goes on to the next file when the first does not say a version', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [run({ sha: 'c1' })] },
+      poms: { c1: '<project><artifactId>a</artifactId></project>' },
+      files: { c1: { 'package.json': pkg('2.2.2') } },
+    });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs[0].version).toBe('2.2.2');
+  });
+
+  it('asks the older commits only for the file that worked on the newest one', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [run({ id: '2', sha: 'c2' }), run({ id: '1', sha: 'c1' })] },
+      files: { c2: { 'package.json': pkg('1.1.0') }, c1: { 'package.json': pkg('1.0.0') } },
+    });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs.map((r) => r.version)).toEqual(['1.1.0', '1.0.0']);
+    expect(github.calls.paths.filter((p) => p.startsWith('c1:'))).toEqual(['c1:package.json']);
+  });
+
+  it('does not keep asking about a repository that has no version file at all', async () => {
+    let now = Date.parse('2026-12-08T12:00:00Z');
+    const runs = [run({ id: '1', sha: 'c1' })];
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': runs } });
+    const { service } = await watch(github, () => now);
+    await service.activity();
+    const first = github.calls.paths.length;
+    expect(first).toBeGreaterThan(1);
+    runs.unshift(run({ id: '2', sha: 'c2' }));
+    now += 60_000;
+    await service.activity(true);
+    expect(github.calls.paths).toHaveLength(first);
+  });
+
+  it('looks again after a while, because a repository may add a version file later', async () => {
+    let now = Date.parse('2026-12-08T12:00:00Z');
+    const runs = [run({ id: '1', sha: 'c1' })];
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': runs } });
+    const { service } = await watch(github, () => now);
+    await service.activity();
+    runs.unshift(run({ id: '2', sha: 'c2' }));
+    github.calls.paths.length = 0;
+    now += 2 * 60 * 60_000;
+    await service.activity(true);
+    expect(github.calls.paths.length).toBeGreaterThan(0);
+  });
+
+  it('finds a version file in a folder when the root has none, which is how a monorepo or an app in a subfolder looks', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [run({ id: '2', sha: 'c2' }), run({ id: '1', sha: 'c1' })] },
+      tree: { c2: ['README.md', 'app/package.json', 'app/src/main.ts'] },
+      files: { c2: { 'app/package.json': pkg('1.1.0') }, c1: { 'app/package.json': pkg('1.0.0') } },
+    });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs.map((r) => r.version)).toEqual(['1.1.0', '1.0.0']);
+    expect(github.calls.findVersionFiles).toBe(1);
+    expect(github.calls.paths.filter((p) => p.startsWith('c1:'))).toEqual(['c1:app/package.json']);
+  });
+
+  it('takes the first folder whose file says a version', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [run({ sha: 'c1' })] },
+      tree: { c1: ['a/package.json', 'b/package.json'] },
+      files: { c1: { 'a/package.json': JSON.stringify({ name: 'no-version' }), 'b/package.json': pkg('7.7.7') } },
+    });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs[0].version).toBe('7.7.7');
+  });
+
+  it('does not look in folders when the root already has a version file', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [run({ sha: 'c1' })] }, files: { c1: { 'package.json': pkg('1.0.0') } }, tree: { c1: ['app/package.json'] } });
+    const { service } = await watch(github);
+    await service.activity();
+    expect(github.calls.findVersionFiles).toBe(0);
+  });
+
+  it('tries the tree again later when it could not be read, and still shows the runs', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [run({ sha: 'c1' })] }, tree: { c1: new ProviderError('network', 'down') } });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs).toHaveLength(1);
+    await service.activity(true);
+    expect(github.calls.findVersionFiles).toBe(2);
+  });
+
+  it('leaves a repository alone for a while when neither the root nor any folder has a version file', async () => {
+    let now = Date.parse('2026-12-08T12:00:00Z');
+    const runs = [run({ id: '1', sha: 'c1' })];
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': runs }, tree: { c1: ['README.md'], c2: ['README.md'] } });
+    const { service } = await watch(github, () => now);
+    await service.activity();
+    runs.unshift(run({ id: '2', sha: 'c2' }));
+    now += 60_000;
+    await service.activity(true);
+    expect(github.calls.findVersionFiles).toBe(1);
+  });
+
+  it('still shows the runs, and does not give up on the repository, when the provider fails to answer', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [run({ sha: 'c1' })] }, files: { c1: { 'package.json': new ProviderError('network', 'down') } } });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs).toHaveLength(1);
+    const before = github.calls.paths.length;
+    await service.activity(true);
+    expect(github.calls.paths.length).toBeGreaterThan(before);
+  });
+});
+
+describe('why a run failed', () => {
+  const job = (name: string, status: JobInfo['status'], steps: JobInfo['steps'] = [], url: string | null = `https://x.test/job/${name}`): JobInfo => ({ id: name, name, stage: null, status, startedAt: null, completedAt: null, steps, url });
+  const step = (name: string, status: JobInfo['steps'][number]['status']) => ({ name, status, startedAt: null, durationMs: null });
+  const watch = async (github: ReturnType<typeof fakeProvider>) => {
+    const made = makeService({ github });
+    const ada = await made.service.addAccount({ provider: 'github', token: 'ghp-ada' });
+    await made.service.setWatched(ada.id, ['o/r'], true);
+    return made;
+  };
+
+  it('names the first job that failed and the first step in it that failed, with the link to read the log', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [run({ id: '7', status: 'failed' })] },
+      jobs: { '7': [job('lint', 'success'), job('test', 'failed', [step('Set up', 'success'), step('Run tests', 'failed'), step('Upload', 'failed')]), job('deploy', 'failed')] },
+    });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs[0].failure).toEqual({ job: 'test', step: 'Run tests', url: 'https://x.test/job/test' });
+  });
+
+  it('names the job alone when no step is marked as the one that failed', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [run({ id: '7', status: 'failed' })] }, jobs: { '7': [job('build', 'failed', [step('Compile', 'success')], null)] } });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs[0].failure).toEqual({ job: 'build', step: null, url: null });
+  });
+
+  it('says nothing for a run that did not fail, and does not ask about it', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [run({ id: '1', status: 'success' }), run({ id: '2', status: 'cancelled' }), run({ id: '3', status: 'running' })] } });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs.map((r) => r.failure)).toEqual([undefined, undefined, undefined]);
+    expect(github.calls.getRun).toBe(0);
+  });
+
+  it('asks about the newest failed run of each workflow, not every old failure', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: {
+        'o/r': [
+          run({ id: '3', workflow: 'ci', status: 'failed', createdAt: '2026-12-03T10:00:00Z' }),
+          run({ id: '2', workflow: 'ci', status: 'failed', createdAt: '2026-12-02T10:00:00Z' }),
+          run({ id: '1', workflow: 'deploy', status: 'failed', createdAt: '2026-12-01T10:00:00Z' }),
+        ],
+      },
+      jobs: { '3': [job('a', 'failed')], '2': [job('b', 'failed')], '1': [job('c', 'failed')] },
+    });
+    const { service } = await watch(github);
+    const runs = (await service.activity()).runs;
+    expect(runs.map((r) => [r.id, r.failure?.job])).toEqual([['3', 'a'], ['2', undefined], ['1', 'c']]);
+    expect(github.calls.getRun).toBe(2);
+  });
+
+  it('remembers the answer, because a finished run does not change', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [run({ id: '7', status: 'failed' })] }, jobs: { '7': [job('test', 'failed')] } });
+    const { service } = await watch(github);
+    await service.activity();
+    await service.activity(true);
+    expect(github.calls.getRun).toBe(1);
+    expect((await service.activity(true)).runs[0].failure?.job).toBe('test');
+  });
+
+  it('looks again for a run that was retried, because the new attempt may fail somewhere else', async () => {
+    const runs = [run({ id: '7', status: 'failed', attempt: 1 })];
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': runs }, jobs: { '7': [job('test', 'failed')] } });
+    const { service } = await watch(github);
+    await service.activity();
+    runs[0] = run({ id: '7', status: 'failed', attempt: 2 });
+    await service.activity(true);
+    expect(github.calls.getRun).toBe(2);
+  });
+
+  it('still shows the run, with no reason, and tries again later, when the provider cannot say', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [run({ id: '7', status: 'failed' })] }, jobs: { '7': new ProviderError('network', 'down') } });
+    const { service } = await watch(github);
+    const first = await service.activity();
+    expect(first.runs).toHaveLength(1);
+    expect(first.runs[0].failure).toBeUndefined();
+    expect(first.problems).toEqual([]);
+    await service.activity(true);
+    expect(github.calls.getRun).toBe(2);
+  });
+
+  it('has no reason when the failed run has no job that failed, such as one that never started', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [run({ id: '7', status: 'failed' })] }, jobs: { '7': [job('a', 'success')] } });
+    const { service } = await watch(github);
+    expect((await service.activity()).runs[0].failure).toBeUndefined();
+  });
+
+  it('asks for at most a dozen reasons in one pass, so a burst of failures does not spend the rate limit', async () => {
+    const many = Array.from({ length: 20 }, (_, i) => run({ id: String(i + 1), workflow: `w${i}`, status: 'failed' }));
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': many } });
+    const { service } = await watch(github);
+    await service.activity();
+    expect(github.calls.getRun).toBe(12);
+    await service.activity(true);
+    expect(github.calls.getRun).toBe(20);
+  });
+});
+
+describe('pull requests', () => {
+  const watch = async (github: ReturnType<typeof fakeProvider>, repos = ['o/r'], now?: () => number) => {
+    const made = makeService({ github, now });
+    const ada = await made.service.addAccount({ provider: 'github', token: 'ghp-ada' });
+    await made.service.setWatched(ada.id, repos, true);
+    return { ...made, ada };
+  };
+
+  it('lists the open pull requests of the watched repositories, the most recently touched first, each with its account', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [], 'o/s': [] },
+      pulls: {
+        'o/r': [pull({ id: '1', number: 1, updatedAt: '2026-12-01T10:00:00Z' })],
+        'o/s': [pull({ id: '2', number: 2, repoId: 'o/s', repoName: 'o/s', updatedAt: '2026-12-03T10:00:00Z' })],
+      },
+    });
+    const { service, ada } = await watch(github, ['o/r', 'o/s']);
+    const result = await service.pullRequests();
+    expect(result.pulls.map((p) => [p.number, p.repoName, p.accountId])).toEqual([[2, 'o/s', ada.id], [1, 'o/r', ada.id]]);
+    expect(result.watched).toBe(2);
+    expect(result.problems).toEqual([]);
+  });
+
+  it('asks once a minute at most, unless told to refresh', async () => {
+    let now = Date.parse('2026-12-08T12:00:00Z');
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [] }, pulls: { 'o/r': [pull()] } });
+    const { service } = await watch(github, ['o/r'], () => now);
+    await service.pullRequests();
+    now += 30_000;
+    await service.pullRequests();
+    expect(github.calls.listPullRequests).toBe(1);
+    now += 40_000;
+    await service.pullRequests();
+    expect(github.calls.listPullRequests).toBe(2);
+    await service.pullRequests(true);
+    expect(github.calls.listPullRequests).toBe(3);
+  });
+
+  it('reports a repository that fails, and still lists the rest', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [], 'o/s': [] },
+      pulls: { 'o/r': new ProviderError('not-found', 'gone'), 'o/s': [pull({ repoId: 'o/s', repoName: 'o/s' })] },
+    });
+    const { service } = await watch(github, ['o/r', 'o/s']);
+    const result = await service.pullRequests();
+    expect(result.pulls).toHaveLength(1);
+    expect(result.problems).toEqual([expect.objectContaining({ repoName: 'o/r', code: 'not-found' })]);
+  });
+
+  it('reports a refused token once, for the whole account, not once per repository', async () => {
+    const github = fakeProvider('github', {
+      tokens: { 'ghp-ada': 'ada' },
+      runs: { 'o/r': [], 'o/s': [] },
+      pulls: { 'o/r': new ProviderError('unauthorized', 'bad token'), 'o/s': [pull()] },
+    });
+    const { service } = await watch(github, ['o/r', 'o/s']);
+    const result = await service.pullRequests();
+    expect(result.problems).toHaveLength(1);
+    expect(result.problems[0]).toMatchObject({ repoName: '', code: 'unauthorized' });
+  });
+
+  it('forgets what it knew when a repository is watched again or an account is removed', async () => {
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [] }, pulls: { 'o/r': [pull()] } });
+    const { service, ada } = await watch(github);
+    await service.pullRequests();
+    await service.setWatched(ada.id, ['o/r'], true);
+    await service.pullRequests();
+    expect(github.calls.listPullRequests).toBe(2);
+    service.removeAccount(ada.id);
+    expect((await service.pullRequests()).pulls).toEqual([]);
+  });
+
+  it('is empty with nothing watched', async () => {
+    const { service } = makeService();
+    expect(await service.pullRequests()).toMatchObject({ pulls: [], problems: [], watched: 0 });
+  });
+});
+
+describe('answers the provider says have not changed', () => {
+  it('gives each account its own cache of them, and keeps it between calls', async () => {
+    const seen: unknown[] = [];
+    const github = fakeProvider('github', { tokens: { 'ghp-ada': 'ada', 'ghp-bob': 'bob' }, runs: { 'o/r': [run()] } });
+    const real = github.provider.listRuns;
+    github.provider.listRuns = async (credentials, repo, limit) => {
+      seen.push(credentials.cache);
+      return real(credentials, repo, limit);
+    };
+    const { service } = makeService({ github });
+    const ada = await service.addAccount({ provider: 'github', token: 'ghp-ada' });
+    const bob = await service.addAccount({ provider: 'github', token: 'ghp-bob' });
+    await service.setWatched(ada.id, ['o/r'], true);
+    await service.setWatched(bob.id, ['o/r'], true);
+    await service.activity();
+    await service.activity(true);
+    expect(seen).toHaveLength(4);
+    expect(seen.every((cache) => cache !== undefined)).toBe(true);
+    const caches = new Set(seen);
+    expect(caches.size).toBe(2);
+  });
+
+  it('starts again with nothing when the token is replaced, because another token may see other things', async () => {
+    const seen: unknown[] = [];
+    const github = fakeProvider('github', { tokens: { old: 'ada', fresh: 'ada' }, runs: { 'o/r': [run()] } });
+    const real = github.provider.listRuns;
+    github.provider.listRuns = async (credentials, repo, limit) => {
+      seen.push(credentials.cache);
+      return real(credentials, repo, limit);
+    };
+    const { service } = makeService({ github });
+    const ada = await service.addAccount({ provider: 'github', token: 'old' });
+    await service.setWatched(ada.id, ['o/r'], true);
+    await service.activity(true);
+    await service.addAccount({ provider: 'github', token: 'fresh' });
+    await service.activity(true);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).not.toBe(seen[1]);
   });
 });

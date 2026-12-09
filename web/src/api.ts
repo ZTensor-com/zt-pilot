@@ -1,5 +1,5 @@
 import type { Branch, Commit, CommitDetail, ConfirmRequest, ConflictVersions, Diff, GitAction, GitConfig, GitInfo, GitStatus, Identity, LfsInfo, LocalRepo, LogQuery, Operation, PushPreview, ReflogEntry, Remote, RunOnCommit, Stash, Submodule, Tag, TrashBatch, UndoSnapshot, BlameLine, Worktree } from '../../shared/git';
-import type { AccountInfo, Activity, AppState, ProviderKind, RepoInfo, RunDetail, SignInFlow, SignInResult } from '../../shared/types';
+import type { AccountInfo, Activity, AppState, ProviderKind, PullRequests, RepoInfo, RunDetail, SignInFlow, SignInResult } from '../../shared/types';
 
 export class ApiError extends Error {
   constructor(
@@ -87,6 +87,7 @@ export const api = {
   repos: (accountId: string, refresh = false) => request<RepoInfo[]>(`/api/accounts/${q(accountId)}/repos${refresh ? '?refresh=1' : ''}`),
   setWatched: (accountId: string, repoIds: string[], watched: boolean) => request<void>('/api/watched', { method: 'PUT', body: { accountId, repoIds, watched } }),
   activity: (refresh = false) => request<Activity>(`/api/activity${refresh ? '?refresh=1' : ''}`),
+  pulls: (refresh = false) => request<PullRequests>(`/api/pulls${refresh ? '?refresh=1' : ''}`),
   run: (account: string, repo: string, run: string) => request<RunDetail>(`/api/run?account=${q(account)}&repo=${q(repo)}&run=${q(run)}`),
   startSignIn: () => request<SignInFlow>('/api/auth/github/start', { method: 'POST', body: {} }),
   checkSignIn: (id: string) => request<SignInResult>(`/api/auth/github/${q(id)}`),

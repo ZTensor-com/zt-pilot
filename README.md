@@ -2,7 +2,7 @@
 
 One screen for every workflow run you care about, across GitHub and GitLab, across as many accounts as you use.
 
-Sign in to each account, choose the repositories to follow, and read a summary of what is running, what is waiting for a person, and what is failing. The **Activity** view is read-only: it never starts, re-runs or changes anything. In the desktop app, the **Code** view adds Git for the repositories on your machine, as buttons rather than commands (see below). Deploys still happen only through your own GitHub Actions workflows and GitLab pipelines, which a push can start; ZT Pilot tells you before a push does that.
+Sign in to each account, choose the repositories to follow, and read a summary of what is running, what is waiting for a person, and what is failing. The **Activity** view is read-only: it never starts, re-runs or changes anything. In the desktop app, the **Git** section adds Git for the repositories on your machine, as buttons rather than commands (see below). Deploys still happen only through your own GitHub Actions workflows and GitLab pipelines, which a push can start; ZT Pilot tells you before a push does that.
 
 ## Run it
 
@@ -49,7 +49,7 @@ npm run desktop:smoke   # opens it hidden, checks the token and the window's iso
 
 `npm start` and `npm run dev` are the browser modes: Activity and Settings only, with no Git. The desktop app's server listens on a random port on this machine and answers only requests that carry a secret made at each launch and known only to its window, so no web page in a browser can talk to it. Closing the window leaves the app running in the Dock; quitting closes the server.
 
-### The Code view (desktop app only)
+### Git (desktop app only)
 
 Add a repository from a folder, clone one from an address, or turn a folder into a new one. Each repository has:
 
@@ -100,7 +100,7 @@ Layout: `server/` (providers for GitHub and GitLab, the store, the HTTP routes),
 
 ## Deploying
 
-There is no local deploy. Pushing from the Code view can start your repositories' own workflows, after you confirm; releases of this app come from the release workflow above.
+There is no local deploy. Pushing from the Git section can start your repositories' own workflows, after you confirm; releases of this app come from the release workflow above.
 
 ## Design
 

@@ -1,10 +1,13 @@
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { CodePage } from './code/CodePage';
 import { Shell } from './components/Shell';
 import { useApp } from './context';
 import { Accounts } from './pages/Accounts';
 import { Activity } from './pages/Activity';
 import { Appearance } from './pages/Appearance';
+import { Notifications } from './pages/Notifications';
+import { Pulls } from './pages/Pulls';
 import { Repositories } from './pages/Repositories';
 import { RunPage } from './pages/RunPage';
 import { Settings } from './pages/Settings';
@@ -16,10 +19,20 @@ function MovedTo({ to }: { to: string }) {
   return <Navigate to={{ pathname: to, search }} replace />;
 }
 
+/** A click on a system notification asks the app to open a page. Only a page of this app is ever opened. */
+function OpenFromNotification() {
+  const navigate = useNavigate();
+  useEffect(() => window.ztPilot?.onOpen?.((path) => {
+    if (/^\/(?!\/)[^\s\\]*$/.test(path)) navigate(path);
+  }), [navigate]);
+  return null;
+}
+
 export function App() {
   const { stateError, reloadState } = useApp();
   return (
     <Shell>
+      <OpenFromNotification />
       {stateError && <ErrorBlock message={stateError} onRetry={() => void reloadState()} />}
       <Routes>
         <Route path="/" element={<Activity />} />
@@ -27,11 +40,13 @@ export function App() {
           <Route index element={<Navigate to="accounts" replace />} />
           <Route path="accounts" element={<Accounts />} />
           <Route path="repositories" element={<Repositories />} />
+          <Route path="notifications" element={<Notifications />} />
           <Route path="appearance" element={<Appearance />} />
         </Route>
         <Route path="/accounts" element={<MovedTo to="/settings/accounts" />} />
         <Route path="/repositories" element={<MovedTo to="/settings/repositories" />} />
         <Route path="/code/*" element={<CodePage />} />
+        <Route path="/pulls" element={<Pulls />} />
         <Route path="/run" element={<RunPage />} />
         <Route path="*" element={<ErrorBlock message="There is no such page." />} />
       </Routes>

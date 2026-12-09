@@ -2,9 +2,30 @@ import { ProviderError } from './types';
 
 export type Fetch = typeof fetch;
 
+/**
+ * What a provider answered, with the tag it gave that answer (its ETag). Sending the tag back asks "has this changed?",
+ * and an answer of 304 means no: the saved answer is still right. GitHub does not count a 304 against the rate limit,
+ * so a list that rarely changes costs next to nothing to keep fresh. One cache belongs to one account, never shared:
+ * what a token may see is not what another may.
+ */
+export class ValidatorCache {
+  private readonly entries = new Map<string, { etag: string; data: unknown; link: string | null }>();
+  constructor(private readonly max = 300) {}
+  get(url: string) {
+    return this.entries.get(url);
+  }
+  set(url: string, entry: { etag: string; data: unknown; link: string | null }): void {
+    this.entries.delete(url);
+    this.entries.set(url, entry);
+    while (this.entries.size > this.max) this.entries.delete(this.entries.keys().next().value!);
+  }
+}
+
 export interface HttpOptions {
   fetch?: Fetch;
   timeoutMs?: number;
+  /** Ask again with the tag of the last answer, and reuse that answer on a 304. Only for lists that change. */
+  cache?: ValidatorCache;
 }
 
 const WORDS: Record<number, [ProviderError['code'], string]> = {
@@ -27,6 +48,7 @@ async function request(url: string, headers: Record<string, string>, options: Ht
     throw new ProviderError('network', timedOut ? 'The provider took too long to answer.' : `Could not reach the provider (${(error as Error).message}).`);
   }
   if (tolerate404 && response.status === 404) return null;
+  if (response.status === 304) return response;
   if (!response.ok) {
     let [code, message] = WORDS[response.status] ?? (['bad-response', `The provider answered ${response.status}.`] as [ProviderError['code'], string]);
     if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') [code, message] = WORDS[429];
@@ -38,12 +60,21 @@ async function request(url: string, headers: Record<string, string>, options: Ht
 
 /** GET one JSON document. Failures become a ProviderError with words a person can act on. */
 export async function getJson<T>(url: string, headers: Record<string, string>, options: HttpOptions = {}): Promise<{ data: T; headers: Headers }> {
-  const response = (await request(url, headers, options, 'application/json'))!;
+  const known = options.cache?.get(url);
+  const response = (await request(url, known ? { ...headers, 'if-none-match': known.etag } : headers, options, 'application/json'))!;
+  if (response.status === 304) {
+    if (!known) throw new ProviderError('bad-response', 'The provider said nothing changed, but nothing had been asked for.');
+    return { data: known.data as T, headers: new Headers(known.link ? { link: known.link } : {}) };
+  }
+  let data: T;
   try {
-    return { data: (await response.json()) as T, headers: response.headers };
+    data = (await response.json()) as T;
   } catch {
     throw new ProviderError('bad-response', 'The provider sent something that is not JSON.');
   }
+  const etag = response.headers.get('etag');
+  if (options.cache && etag) options.cache.set(url, { etag, data, link: response.headers.get('link') });
+  return { data, headers: response.headers };
 }
 
 /** GET one text file. Null when it is not there (or is far too big to be the file wanted); other failures are a ProviderError. */

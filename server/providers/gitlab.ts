@@ -1,6 +1,7 @@
-import type { JobInfo, RunStatus } from '../../shared/types';
+import type { ChecksState, JobInfo, ReviewState, RunStatus } from '../../shared/types';
+import { pickVersionFiles } from '../manifest';
 import { getJson, getPaged, getText, type HttpOptions } from './http';
-import type { Credentials, Identity, Provider, RepoBase, RepoRef, RunBase, RunDetailBase } from './types';
+import { ProviderError, type Credentials, type Identity, type Provider, type PullRequestBase, type RepoBase, type RepoRef, type RunBase, type RunDetailBase } from './types';
 
 export const GITLAB_BASE = 'https://gitlab.com';
 
@@ -74,6 +75,19 @@ export function normalizeGitlabJob(raw: any): JobInfo {
   };
 }
 
+/** What a merge request's pipeline says. A status this app does not know counts as saying nothing. */
+export function pipelineChecks(status: string): ChecksState {
+  if (status === 'success') return 'passing';
+  if (status === 'failed' || status === 'canceled') return 'failing';
+  if (['running', 'pending', 'created', 'manual', 'preparing', 'scheduled', 'waiting_for_resource'].includes(status)) return 'pending';
+  return 'none';
+}
+
+/** Without a pipeline in the list, the merge status still hints at it. */
+const mergeStatusChecks = (detailed: string): ChecksState => (detailed === 'ci_still_running' ? 'pending' : detailed === 'ci_must_pass' ? 'failing' : 'none');
+/** The list does not say who approved, so the most it can say is that approval or changes are wanted. */
+const mergeStatusReview = (detailed: string): ReviewState => (detailed === 'not_approved' ? 'review-required' : detailed === 'requested_changes' ? 'changes-requested' : 'none');
+
 export function createGitlabProvider(http: HttpOptions = {}): Provider {
   return {
     kind: 'gitlab',
@@ -86,7 +100,7 @@ export function createGitlabProvider(http: HttpOptions = {}): Provider {
 
     async listRepos(credentials): Promise<RepoBase[]> {
       const url = `${api(credentials)}/projects?membership=true&simple=true&archived=false&order_by=last_activity_at&per_page=100`;
-      const projects = await getPaged<any>(url, headers(credentials), 500, http);
+      const projects = await getPaged<any>(url, headers(credentials), 500, { ...http, cache: credentials.cache });
       return projects.map((p) => ({
         id: String(p.id),
         fullName: p.path_with_namespace,
@@ -100,7 +114,7 @@ export function createGitlabProvider(http: HttpOptions = {}): Provider {
     },
 
     async listRuns(credentials, repo, limit): Promise<RunBase[]> {
-      const { data } = await getJson<any[]>(`${api(credentials)}/projects/${repo.id}/pipelines?per_page=${limit}&order_by=id&sort=desc`, headers(credentials), http);
+      const { data } = await getJson<any[]>(`${api(credentials)}/projects/${repo.id}/pipelines?per_page=${limit}&order_by=id&sort=desc`, headers(credentials), { ...http, cache: credentials.cache });
       return data.map((pipeline) => normalizeGitlabPipeline(pipeline, repo));
     },
 
@@ -116,6 +130,40 @@ export function createGitlabProvider(http: HttpOptions = {}): Provider {
         ...normalizeGitlabPipeline(pipeline.data, repo, { title: commit?.data?.title, actor: pipeline.data.user?.username }),
         jobs: jobs.map(normalizeGitlabJob),
       };
+    },
+
+    async listPullRequests(credentials, repo, limit): Promise<PullRequestBase[]> {
+      const { data } = await getJson<any[]>(`${api(credentials)}/projects/${repo.id}/merge_requests?state=opened&per_page=${limit}&order_by=updated_at&sort=desc`, headers(credentials), { ...http, cache: credentials.cache });
+      return data.map((mr): PullRequestBase => {
+        const detailed: string = mr.detailed_merge_status ?? '';
+        return {
+          id: String(mr.iid),
+          repoId: repo.id,
+          repoName: repo.fullName,
+          provider: 'gitlab',
+          number: mr.iid,
+          title: (mr.title ?? '').split('\n')[0].trim() || `Merge request ${mr.iid}`,
+          author: mr.author?.username ?? '',
+          branch: mr.source_branch ?? '',
+          base: mr.target_branch ?? '',
+          draft: Boolean(mr.draft || mr.work_in_progress),
+          createdAt: mr.created_at,
+          updatedAt: mr.updated_at ?? mr.created_at,
+          url: mr.web_url,
+          checks: mr.head_pipeline?.status ? pipelineChecks(mr.head_pipeline.status) : mergeStatusChecks(detailed),
+          review: mergeStatusReview(detailed),
+        };
+      });
+    },
+
+    async findVersionFiles(credentials, repo, ref): Promise<string[]> {
+      try {
+        const entries = await getPaged<any>(`${api(credentials)}/projects/${repo.id}/repository/tree?recursive=true&per_page=100&ref=${encodeURIComponent(ref)}`, headers(credentials), 1000, http);
+        return pickVersionFiles(entries.filter((e) => e.type === 'blob').map((e) => String(e.path)));
+      } catch (error) {
+        if (error instanceof ProviderError && error.code === 'not-found') return [];
+        throw error;
+      }
     },
 
     async fileAt(credentials, repo, ref, path): Promise<string | null> {

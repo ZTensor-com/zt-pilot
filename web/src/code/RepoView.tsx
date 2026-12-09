@@ -3,6 +3,7 @@ import { Link, NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import type { InProgress } from '../../../shared/git';
 import { useApp } from '../context';
 import { count } from '../lib/format';
+import { pullRequestUrl } from '../lib/remote';
 import { Branches } from './Branches';
 import { Changes } from './Changes';
 import { PromptDialog } from './Dialogs';
@@ -34,6 +35,7 @@ export function RepoView() {
   const [strategy, setStrategy] = useState<Strategy>(readStrategy);
   const [details, setDetails] = useState(false);
   const branches = useGitData((g, id) => g.branches(id));
+  const remotes = useGitData((g, id) => g.remotes(id));
   const account = state?.accounts.find((a) => a.id === s.repo.link.accountId);
   const conflicts = st?.entries.filter((e) => e.conflict).length ?? 0;
   const changes = st?.entries.length ?? 0;
@@ -58,6 +60,10 @@ export function RepoView() {
     } else await s.act({ type: 'push' });
   };
 
+  // The pull request page is only useful once the commits are there to see: pushed, on a branch other than the main one.
+  const upstreamRemote = st?.upstream?.slice(0, Math.max(0, st.upstream.indexOf('/')));
+  const remote = remotes.data?.find((r) => r.name === upstreamRemote);
+  const pullRequest = st?.branch && st.upstream && st.ahead === 0 && !['main', 'master'].includes(st.branch) && remote ? pullRequestUrl(remote.pushUrl || remote.fetchUrl, st.branch) : null;
   const tipRuns = st?.head ? s.runs[st.head] : undefined;
   const link = s.repo.link;
   return (
@@ -155,6 +161,11 @@ export function RepoView() {
             <button type="button" className="btn btn--primary" disabled={s.busy || !st?.branch || !st.hasCommits} onClick={() => void push()}>
               Push{st && st.ahead > 0 ? ` (${st.ahead})` : ''}
             </button>
+            {pullRequest && (
+              <a className="btn" href={pullRequest} target="_blank" rel="noreferrer" title="Opens the page on the provider's site, where you write the pull request">
+                Open pull request
+              </a>
+            )}
           </span>
         </div>
       </header>

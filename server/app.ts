@@ -89,6 +89,10 @@ export function buildApp(service: Service, options: AppOptions = {}): FastifyIns
     const { refresh } = z.object({ refresh: z.string().optional() }).parse(request.query);
     return service.activity(refresh === '1');
   });
+  app.get('/api/pulls', async (request) => {
+    const { refresh } = z.object({ refresh: z.string().optional() }).parse(request.query);
+    return service.pullRequests(refresh === '1');
+  });
   app.get('/api/run', async (request) => {
     const q = z.object({ account: z.string(), repo: z.string(), run: z.string() }).parse(request.query);
     return service.run(q.account, q.repo, q.run);

@@ -7,7 +7,7 @@ export function Settings() {
     <>
       <div className="page-head">
         <h1>Settings</h1>
-        <p className="lead">Your accounts, the repositories to follow, and how ZT Pilot looks.</p>
+        <p className="lead">Your accounts, the repositories to follow, what to be told about, and how ZT Pilot looks.</p>
       </div>
       <div className="settings">
         <nav className="settings-nav" aria-label="Settings sections">
@@ -18,6 +18,10 @@ export function Settings() {
           <NavLink to="/settings/repositories">
             <Icon name="branch" />
             Repositories
+          </NavLink>
+          <NavLink to="/settings/notifications">
+            <Icon name="bell" />
+            Notifications
           </NavLink>
           <NavLink to="/settings/appearance">
             <Icon name="contrast" />

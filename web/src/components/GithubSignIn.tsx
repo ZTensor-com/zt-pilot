@@ -9,7 +9,7 @@ const NEW_APP = 'https://github.com/settings/applications/new';
 type Phase = { name: 'idle' } | { name: 'starting' } | { name: 'waiting'; flow: SignInFlow } | { name: 'failed'; message: string };
 
 /** Sign in with GitHub's device flow: show a short code, the person approves on github.com, and the account appears. */
-export function GithubSignIn({ onAdded }: { onAdded: (account: AccountInfo) => Promise<void> }) {
+export function GithubSignIn({ onAdded, again }: { onAdded: (account: AccountInfo) => Promise<void>; /** Set to sign an account in again: a shorter form with no setup, naming the account. */ again?: { login: string } }) {
   const { api, state, reloadState } = useApp();
   const client = state?.oauth.github;
   const [phase, setPhase] = useState<Phase>({ name: 'idle' });
@@ -149,10 +149,10 @@ export function GithubSignIn({ onAdded }: { onAdded: (account: AccountInfo) => P
     <div className="signin">
       {client?.configured && phase.name !== 'waiting' && (
         <>
-          <button type="button" className="btn btn--primary signin-start" onClick={() => void start()} disabled={phase.name === 'starting'} aria-busy={phase.name === 'starting'}>
-            {phase.name === 'starting' ? 'Asking GitHub for a code' : 'Sign in with GitHub'}
+          <button type="button" className={again ? 'btn signin-start' : 'btn btn--primary signin-start'} onClick={() => void start()} disabled={phase.name === 'starting'} aria-busy={phase.name === 'starting'}>
+            {phase.name === 'starting' ? 'Asking GitHub for a code' : again ? `Sign in again as ${again.login}` : 'Sign in with GitHub'}
           </button>
-          <p className="field-help">GitHub shows a short code. You enter it on github.com and approve; ZT Pilot only reads workflow runs.</p>
+          {!again && <p className="field-help">GitHub shows a short code. You enter it on github.com and approve; ZT Pilot only reads workflow runs.</p>}
         </>
       )}
 
@@ -183,8 +183,8 @@ export function GithubSignIn({ onAdded }: { onAdded: (account: AccountInfo) => P
         </p>
       )}
 
-      {setup}
-      <p className="or-paste">Or paste a token</p>
+      {!again && setup}
+      {!again && <p className="or-paste">Or paste a token</p>}
     </div>
   );
 }

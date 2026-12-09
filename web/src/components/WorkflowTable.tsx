@@ -1,10 +1,12 @@
 import { Link } from 'react-router-dom';
 import type { AccountInfo } from '../../../shared/types';
-import type { WorkflowRow } from '../lib/derive';
-import { formatAgo, formatDuration, PROVIDER_WORD, shortSha } from '../lib/format';
+import { runKey, versionChanges, type WorkflowRow } from '../lib/derive';
+import { formatAgo, formatDuration, PROVIDER_WORD } from '../lib/format';
 import { runPath, workflowPath } from '../lib/links';
 import { RunStrip } from './RunStrip';
 import { StatusChip } from './StatusChip';
+import { VersionCell } from './VersionCell';
+import { WhyFailed } from './WhyFailed';
 
 /** The ledger: one row per workflow, with how its recent runs went drawn beside it. */
 export function WorkflowTable({ rows, accounts, now }: { rows: WorkflowRow[]; accounts: Map<string, AccountInfo>; now: number }) {
@@ -43,7 +45,13 @@ export function WorkflowTable({ rows, accounts, now }: { rows: WorkflowRow[]; ac
                   <span className="tag">{PROVIDER_WORD[row.provider]}</span>
                   {several && account && <span className="tag">{account.login}</span>}
                   {row.failingStreak > 1 && <span className="tag tag--bad">Failed {row.failingStreak} times running</span>}
-                  {row.retriedToPass && <span className="tag tag--person">Passed on a retry</span>}
+                  {row.flaky ? (
+                    <span className="tag tag--bad" title="Passes only after being run again, so a single failure here is probably noise.">
+                      Flaky: {row.flake.retried} of {row.flake.finished} needed a retry
+                    </span>
+                  ) : (
+                    row.retriedToPass && <span className="tag tag--person">Passed on a retry</span>
+                  )}
                 </span>
               </div>
 </th>
@@ -61,10 +69,9 @@ export function WorkflowTable({ rows, accounts, now }: { rows: WorkflowRow[]; ac
                   <span className="measured">{latest.branch}</span>
                   {latest.actor && <span className="person">{latest.actor}</span>}
                 </span>
+                {latest.status === 'failed' && latest.failure && <WhyFailed failure={latest.failure} />}
               </td>
-              <td className="col-version" title={latest.version ? `pom.xml at ${shortSha(latest.sha)}, the latest run` : 'No version found in pom.xml at the latest run'}>
-                {latest.version ? <span className="measured">{latest.version}</span> : <span className="faint">–</span>}
-              </td>
+              <VersionCell run={latest} latest changedFrom={versionChanges(row.runs).get(runKey(latest))} />
               <td className="num-col">
                 <span className="measured">{formatDuration(row.medianMs)}</span>
                 {row.drift !== null && (

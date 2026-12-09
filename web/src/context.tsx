@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { Activity, AppState } from '../../shared/types';
 import { messageOf, type Api } from './api';
 import { ACTIVE } from './lib/derive';
+import { useNotifications } from './notifications';
 
 export interface AppCtx {
   api: Api;
@@ -14,6 +15,8 @@ export interface AppCtx {
   /** The moment the activity on screen was fetched. */
   updatedAt: number | undefined;
   refreshActivity: (force?: boolean) => Promise<void>;
+  /** How many times the person asked for a fresh look, so other pages can look again too. */
+  forcedRefreshes: number;
 }
 
 const Context = createContext<AppCtx | undefined>(undefined);
@@ -38,7 +41,11 @@ export function AppProvider({ api, poll = true, children }: { api: Api; poll?: b
   const [activityError, setActivityError] = useState<string>();
   const [activityLoading, setActivityLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState<number>();
+  const [forcedRefreshes, setForcedRefreshes] = useState(0);
   const busy = useRef(false);
+  const level = useNotifications(activity);
+  const wanted = useRef(level !== 'off');
+  wanted.current = level !== 'off';
   const inFlight = useRef<Promise<void>>();
 
   const reloadState = useCallback(async () => {
@@ -52,6 +59,7 @@ export function AppProvider({ api, poll = true, children }: { api: Api; poll?: b
 
   const refreshActivity = useCallback(
     (force = false) => {
+      if (force) setForcedRefreshes((n) => n + 1);
       if (inFlight.current && !force) return inFlight.current;
       const job = (async () => {
         setActivityLoading(true);
@@ -85,7 +93,8 @@ export function AppProvider({ api, poll = true, children }: { api: Api; poll?: b
     let stopped = false;
     const schedule = () => {
       timer = setTimeout(async () => {
-        if (!document.hidden) await refreshActivity();
+        // A hidden window is not looked at, unless someone asked to be told when something happens in it.
+        if (!document.hidden || wanted.current) await refreshActivity();
         if (!stopped) schedule();
       }, busy.current ? BUSY_MS : QUIET_MS);
     };
@@ -102,8 +111,8 @@ export function AppProvider({ api, poll = true, children }: { api: Api; poll?: b
   }, [poll, refreshActivity]);
 
   const value = useMemo<AppCtx>(
-    () => ({ api, state, stateError, reloadState, activity, activityError, activityLoading, updatedAt, refreshActivity }),
-    [api, state, stateError, reloadState, activity, activityError, activityLoading, updatedAt, refreshActivity],
+    () => ({ api, state, stateError, reloadState, activity, activityError, activityLoading, updatedAt, refreshActivity, forcedRefreshes }),
+    [api, state, stateError, reloadState, activity, activityError, activityLoading, updatedAt, refreshActivity, forcedRefreshes],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

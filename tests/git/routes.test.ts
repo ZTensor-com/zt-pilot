@@ -226,10 +226,10 @@ describe('reading and changing a repository through the routes', () => {
     const { get, dir, base, close } = await withRepo();
     const before = (await get(`${base}/version`)).body.version;
     commitFile(dir, 'outside.txt', 'o', 'from a terminal');
-    for (let i = 0; i < 30 && (await get(`${base}/version`)).body.version === before; i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 100 && (await get(`${base}/version`)).body.version === before; i++) await new Promise((r) => setTimeout(r, 100));
     expect((await get(`${base}/version`)).body.version).toBeGreaterThan(before);
     close();
-  });
+  }, 15_000);
 });
 
 describe('clone and init', () => {

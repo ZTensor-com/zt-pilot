@@ -83,7 +83,7 @@ describe('settings', () => {
     expect(await screen.findByRole('heading', { name: 'Accounts', level: 2 })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Add an account' })).toBeInTheDocument();
     const rail = within(screen.getByRole('navigation', { name: 'Settings sections' }));
-    expect(rail.getAllByRole('link').map((a) => a.textContent)).toEqual(['Accounts', 'Repositories', 'Appearance']);
+    expect(rail.getAllByRole('link').map((a) => a.textContent)).toEqual(['Accounts', 'Repositories', 'Notifications', 'Appearance']);
     expect(rail.getByRole('link', { name: 'Accounts' })).toHaveClass('active');
   });
 

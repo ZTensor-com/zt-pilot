@@ -32,6 +32,13 @@ export interface RepoInfo {
   watched: boolean;
 }
 
+/** Where a failed run went wrong: the first job that failed, the first step in it that failed, and where to read its log. */
+export interface Failure {
+  job: string;
+  step: string | null;
+  url: string | null;
+}
+
 export interface RunSummary {
   /** Unique within its repository. */
   id: string;
@@ -46,7 +53,7 @@ export interface RunSummary {
   /** The repository's default branch, so a failure there can be told from one on a feature branch. */
   defaultBranch: string;
   sha: string;
-  /** The version in the repository's pom.xml at this commit. Null when there is no pom.xml, no version in it, or it could not be read. */
+  /** The version the repository's own files give at this commit: pom.xml, package.json, Gradle, Cargo.toml or pyproject.toml, the first that has one. Null when none does, or it could not be read. */
   version: string | null;
   event: string;
   actor: string;
@@ -57,6 +64,8 @@ export interface RunSummary {
   durationMs: number | null;
   attempt: number;
   url: string;
+  /** For a run that failed, where it failed. Missing when the run did not fail, or the provider could not be asked. Only the newest failed run of each workflow is looked at. */
+  failure?: Failure;
 }
 
 export interface StepInfo {
@@ -95,6 +104,41 @@ export interface Activity {
   problems: Problem[];
   fetchedAt: string;
   /** How many repositories are watched, so an empty list can say why. */
+  watched: number;
+}
+
+/** What the checks on a pull request's latest commit say. */
+export type ChecksState = 'passing' | 'failing' | 'pending' | 'none';
+/** Where the review of a pull request stands. GitLab does not say who approved, so it never reports `approved` there. */
+export type ReviewState = 'approved' | 'changes-requested' | 'review-required' | 'none';
+
+/** An open pull request (GitHub) or merge request (GitLab), read-only. */
+export interface PullRequest {
+  /** The number people use for it, unique within its repository. */
+  id: string;
+  accountId: string;
+  repoId: string;
+  repoName: string;
+  provider: ProviderKind;
+  number: number;
+  title: string;
+  author: string;
+  /** The branch with the changes. */
+  branch: string;
+  /** The branch they would go into. */
+  base: string;
+  draft: boolean;
+  createdAt: string;
+  updatedAt: string;
+  url: string;
+  checks: ChecksState;
+  review: ReviewState;
+}
+
+export interface PullRequests {
+  pulls: PullRequest[];
+  problems: Problem[];
+  fetchedAt: string;
   watched: number;
 }
 

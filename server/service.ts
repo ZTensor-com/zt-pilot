@@ -1,11 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import type { AccountInfo, Activity, AppState, Problem, ProviderKind, RepoInfo, RunDetail, RunSummary, SignInFlow, SignInResult } from '../shared/types';
+import { firstFailure } from '../shared/failure';
+import type { AccountInfo, Activity, Failure, PullRequest, PullRequests, AppState, Problem, ProviderKind, RepoInfo, RunDetail, RunSummary, SignInFlow, SignInResult } from '../shared/types';
 import { createGithubDeviceApi, OAuthError, type GithubDeviceApi } from './oauth';
 import { createGithubProvider, GITHUB_API } from './providers/github';
 import { createGitlabProvider, GITLAB_BASE } from './providers/gitlab';
-import { ProviderError, type Credentials, type Provider, type RepoBase } from './providers/types';
+import { ValidatorCache } from './providers/http';
+import { ProviderError, type Credentials, type Provider, type RepoBase, type RunBase } from './providers/types';
 import { GitService, type GitHost } from './git/service';
-import { pomVersion } from './pom';
+import { SOURCES, versionFrom } from './manifest';
 import { Store, type StoredAccount } from './store';
 
 export class ServiceError extends Error {
@@ -54,11 +56,20 @@ interface Entry {
 
 // One page of the newest runs, across every workflow of the repository: GitHub's largest page.
 const RUNS_PER_REPO = 100;
+const PULLS_PER_REPO = 20;
 const CONCURRENCY = 6;
 // Runs share commits, so the newest of these many distinct commits per repository are looked up for a version.
 const VERSION_COMMITS = 50;
 const VERSION_BATCH = 5;
 const VERSIONS_KEPT = 5000;
+/** How many failed runs have their job list read in one pass over the activity, and how many reasons are kept. */
+const FAILURES_PER_PASS = 12;
+const FAILURES_KEPT = 2000;
+const FAILURE_BATCH = 4;
+/** A failed run whose jobs showed no failure is asked about again after this long, in case the provider had not finished writing them. */
+const NO_REASON_MS = 5 * 60_000;
+/** How long a repository with no version file is left alone before its newest commit is looked at again. */
+const NO_SOURCE_MS = 60 * 60_000;
 
 const ACCOUNT_LEVEL: Problem['code'][] = ['unauthorized', 'rate-limited', 'forbidden', 'network'];
 
@@ -84,8 +95,15 @@ export class Service {
   private readonly now: () => number;
   private readonly real: Record<ProviderKind, Provider>;
   private runsCache = new Map<string, { at: number; runs: RunSummary[] }>();
+  private pullsCache = new Map<string, { at: number; pulls: PullRequest[] }>();
   /** What pom.xml said at a commit. A commit never changes, so an answer is kept for good; one that failed to arrive is not kept. */
-  private versions = new Map<string, { hasPom: boolean; version: string | null }>();
+  /** What each commit's version file said. `source` is the first version file the commit has, or null when it has none. */
+  private versions = new Map<string, { source: string | null; version: string | null }>();
+  /** Which file gives each repository its version, so older commits are asked for that one file, not all of them. */
+  private sources = new Map<string, { source: string | null; at: number }>();
+  /** Why a finished run failed, by run and attempt. A finished run does not change, so a reason is kept; "no reason found" is kept only for a while. */
+  private failures = new Map<string, { failure: Failure | null; at: number }>();
+  private failureBudget = 0;
   private reposCache = new Map<string, { at: number; repos: RepoBase[] }>();
   private readonly runsTtl: number;
   private readonly reposTtl: number;
@@ -126,7 +144,7 @@ export class Service {
   private entries(): Entry[] {
     return this.store.accounts.map((a) => ({
       info: this.info(a),
-      credentials: { baseUrl: a.baseUrl, token: a.token },
+      credentials: { baseUrl: a.baseUrl, token: a.token, cache: this.validatorsOf(a.id) },
       provider: this.real[a.provider],
     }));
   }
@@ -256,8 +274,21 @@ export class Service {
     this.forget(id);
   }
 
+  /** One cache of unchanged-answer tags for each account, kept between calls and dropped with the account or its token. */
+  private validators = new Map<string, ValidatorCache>();
+  private validatorsOf(accountId: string): ValidatorCache {
+    let cache = this.validators.get(accountId);
+    if (!cache) this.validators.set(accountId, (cache = new ValidatorCache()));
+    return cache;
+  }
+
   private forget(accountId: string): void {
+    this.validators.delete(accountId);
+    for (const key of [...this.failures.keys()]) if (key.startsWith(`${accountId}\u0000`)) this.failures.delete(key);
+    for (const key of [...this.sources.keys()]) if (key.startsWith(`${accountId}\u0000`)) this.sources.delete(key);
+    for (const key of [...this.versions.keys()]) if (key.startsWith(`${accountId}\u0000`)) this.versions.delete(key);
     for (const key of [...this.runsCache.keys()]) if (key.startsWith(`${accountId}\u0000`)) this.runsCache.delete(key);
+    for (const key of [...this.pullsCache.keys()]) if (key.startsWith(`${accountId}\u0000`)) this.pullsCache.delete(key);
     this.reposCache.delete(accountId);
   }
 
@@ -290,7 +321,10 @@ export class Service {
       return { repoId, fullName: repo.fullName, defaultBranch: repo.defaultBranch };
     });
     this.store.setWatched(accountId, repos, watched);
-    for (const r of repos) this.runsCache.delete(`${accountId}\u0000${r.repoId}`);
+    for (const r of repos) {
+      this.runsCache.delete(`${accountId}\u0000${r.repoId}`);
+      this.pullsCache.delete(`${accountId}\u0000${r.repoId}`);
+    }
   }
 
   // ----- runs
@@ -311,7 +345,11 @@ export class Service {
     const ref = { id: repo.repoId, fullName: repo.fullName };
     const runs = await entry.provider.listRuns(entry.credentials, ref, RUNS_PER_REPO);
     await this.learnVersions(entry, ref, runs.map((r) => r.sha));
-    const tagged = runs.map((r) => ({ ...r, accountId: entry.info.id, defaultBranch: repo.defaultBranch ?? 'main', version: this.versionOf(entry, ref, r.sha) }));
+    await this.learnFailures(entry, ref, runs);
+    const tagged = runs.map((r) => {
+      const failure = this.failureOf(entry, ref, r);
+      return { ...r, accountId: entry.info.id, defaultBranch: repo.defaultBranch ?? 'main', version: this.versionOf(entry, ref, r.sha), ...(failure ? { failure } : {}) };
+    });
     this.runsCache.set(key, { at: this.now(), runs: tagged });
     return tagged;
   }
@@ -324,41 +362,120 @@ export class Service {
     return this.versions.get(this.versionKey(entry, repo, sha))?.version ?? null;
   }
 
-  /** Reads pom.xml at one commit. Returns false when the provider could not be asked, so the caller can stop and try again later. */
-  private async learnVersion(entry: Entry, repo: { id: string; fullName: string }, sha: string): Promise<boolean> {
+  /**
+   * Reads the version at one commit. Returns false when the provider could not be asked, so the caller can stop and try
+   * again later. With `thorough` every version file is tried (the known one first); without it only the file that is
+   * known to give this repository its version, which is one request instead of several.
+   */
+  private async learnVersion(entry: Entry, repo: { id: string; fullName: string }, sha: string, thorough = true): Promise<boolean> {
     const key = this.versionKey(entry, repo, sha);
     if (this.versions.has(key)) return true;
+    const known = this.sources.get(this.repoKey(entry, repo))?.source ?? null;
+    const files: readonly string[] = known ? (thorough ? [known, ...SOURCES.filter((f) => f !== known)] : [known]) : SOURCES;
+    let source: string | null = null;
+    let version: string | null = null;
+    /** Reads each file in turn and stops at the first that says a version. A file that exists but says none is still the source. */
+    const tryFiles = async (list: readonly string[]) => {
+      for (const file of list) {
+        const text = await entry.provider.fileAt(entry.credentials, repo, sha, file);
+        if (text === null) continue;
+        source ??= file;
+        version = versionFrom(file, text);
+        if (version) {
+          source = file;
+          return;
+        }
+      }
+    };
     try {
-      const xml = await entry.provider.fileAt(entry.credentials, repo, sha, 'pom.xml');
-      if (this.versions.size >= VERSIONS_KEPT) this.versions.delete(this.versions.keys().next().value!);
-      this.versions.set(key, { hasPom: xml !== null, version: xml === null ? null : pomVersion(xml) });
-      return true;
+      await tryFiles(files);
+      // Nothing at the top: the project may live in a folder. One request lists the whole tree to find where.
+      if (source === null && thorough && known === null) await tryFiles(await entry.provider.findVersionFiles(entry.credentials, repo, sha));
     } catch {
       // A version is a nicety: a rate limit or a timeout here must not hide the runs.
       return false;
     }
+    if (this.versions.size >= VERSIONS_KEPT) this.versions.delete(this.versions.keys().next().value!);
+    this.versions.set(key, { source, version });
+    return true;
+  }
+
+  private repoKey(entry: Entry, repo: { id: string }) {
+    return `${entry.info.id}\u0000${repo.id}`;
   }
 
   /**
-   * Looks up the version for the newest commits of a repository. The newest one is asked alone first: when it has no
-   * pom.xml this is not a Maven project, and the older ones are not worth a request each.
+   * Looks up the version for the newest commits of a repository. The newest one is asked alone first, with every version
+   * file: when it has none, this repository has no version to show, the older commits are not worth a request each, and
+   * the newest is not looked at again for a while. When it has one, the older ones are asked for that file only.
    */
   private async learnVersions(entry: Entry, repo: { id: string; fullName: string }, shas: string[]): Promise<void> {
     const distinct = [...new Set(shas.filter(Boolean))].slice(0, VERSION_COMMITS);
-    if (distinct.length === 0 || !(await this.learnVersion(entry, repo, distinct[0]))) return;
-    if (!this.versions.get(this.versionKey(entry, repo, distinct[0]))!.hasPom) return;
+    if (distinct.length === 0) return;
+    const rk = this.repoKey(entry, repo);
+    const known = this.sources.get(rk);
+    if (known && known.source === null && this.now() - known.at < NO_SOURCE_MS && !this.versions.has(this.versionKey(entry, repo, distinct[0]))) return;
+    if (!(await this.learnVersion(entry, repo, distinct[0]))) return;
+    const newest = this.versions.get(this.versionKey(entry, repo, distinct[0]))!;
+    this.sources.set(rk, { source: newest.source, at: this.now() });
+    if (newest.source === null) return;
     const rest = distinct.slice(1);
     for (let i = 0; i < rest.length; i += VERSION_BATCH) {
-      const answers = await Promise.all(rest.slice(i, i + VERSION_BATCH).map((sha) => this.learnVersion(entry, repo, sha)));
+      const answers = await Promise.all(rest.slice(i, i + VERSION_BATCH).map((sha) => this.learnVersion(entry, repo, sha, false)));
       if (answers.includes(false)) return;
     }
   }
 
-  async activity(refresh = false): Promise<Activity> {
+  private failureKey(entry: Entry, repo: { id: string }, run: { id: string; attempt: number }) {
+    return `${entry.info.id}\u0000${repo.id}\u0000${run.id}\u0000${run.attempt}`;
+  }
+
+  private failureOf(entry: Entry, repo: { id: string }, run: RunBase): Failure | undefined {
+    return run.status === 'failed' ? (this.failures.get(this.failureKey(entry, repo, run))?.failure ?? undefined) : undefined;
+  }
+
+  /**
+   * Reads the jobs of the newest failed run of each workflow, to say where it failed. Older failures are not asked about
+   * (each is a request), and one pass asks about only so many, so a burst of failures cannot use up the rate limit.
+   */
+  private async learnFailures(entry: Entry, repo: { id: string; fullName: string }, runs: RunBase[]): Promise<void> {
+    const newest = new Map<string, RunBase>();
+    for (const r of [...runs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))) {
+      if (r.status === 'failed' && !newest.has(r.workflow)) newest.set(r.workflow, r);
+    }
+    const wanted: RunBase[] = [];
+    for (const r of newest.values()) {
+      const known = this.failures.get(this.failureKey(entry, repo, r));
+      if (known && (known.failure || this.now() - known.at < NO_REASON_MS)) continue;
+      if (this.failureBudget <= 0) break;
+      this.failureBudget--;
+      wanted.push(r);
+    }
+    for (let i = 0; i < wanted.length; i += FAILURE_BATCH) {
+      await Promise.all(
+        wanted.slice(i, i + FAILURE_BATCH).map(async (r) => {
+          try {
+            const detail = await entry.provider.getRun(entry.credentials, repo, r.id);
+            const failure = firstFailure(detail.jobs);
+            if (this.failures.size >= FAILURES_KEPT) this.failures.delete(this.failures.keys().next().value!);
+            this.failures.set(this.failureKey(entry, repo, r), { failure, at: this.now() });
+          } catch {
+            // The reason is a nicety: a rate limit or a timeout here must not hide the run, and the next pass tries again.
+          }
+        }),
+      );
+    }
+  }
+
+  /**
+   * Asks for something from every watched repository, a few at a time. A repository that fails becomes a problem and the
+   * rest still come back; an error that is the whole account's (a bad token) stops the other repositories of that account.
+   */
+  private async overWatched<T>(fetchOne: (entry: Entry, job: { accountId: string; repoId: string; fullName: string; defaultBranch?: string }) => Promise<T[]>): Promise<{ items: T[]; problems: Problem[]; watched: number }> {
     const entries = new Map(this.entries().map((e) => [e.info.id, e]));
     const watched = this.watchedList();
     const problems: Problem[] = [];
-    const runs: RunSummary[] = [];
+    const items: T[] = [];
     const broken = new Set<string>();
 
     const queue = [...watched];
@@ -367,7 +484,7 @@ export class Service {
         const entry = entries.get(job.accountId)!;
         if (broken.has(job.accountId)) continue;
         try {
-          runs.push(...(await this.runsOf(entry, job, refresh)));
+          items.push(...(await fetchOne(entry, job)));
         } catch (error) {
           const e = error instanceof ProviderError ? error : new ProviderError('network', (error as Error).message);
           const wholeAccount = ACCOUNT_LEVEL.includes(e.code);
@@ -379,9 +496,28 @@ export class Service {
       }
     };
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
+    return { items, problems, watched: watched.length };
+  }
 
-    runs.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    return { runs, problems, fetchedAt: new Date(this.now()).toISOString(), watched: watched.length };
+  async activity(refresh = false): Promise<Activity> {
+    this.failureBudget = FAILURES_PER_PASS;
+    const { items, problems, watched } = await this.overWatched((entry, job) => this.runsOf(entry, job, refresh));
+    items.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    return { runs: items, problems, fetchedAt: new Date(this.now()).toISOString(), watched };
+  }
+
+  /** The open pull requests of every watched repository, the most recently touched first. */
+  async pullRequests(refresh = false): Promise<PullRequests> {
+    const { items, problems, watched } = await this.overWatched(async (entry, job) => {
+      const key = `${entry.info.id}\u0000${job.repoId}`;
+      const cached = this.pullsCache.get(key);
+      if (cached && !refresh && this.now() - cached.at < this.reposTtl) return cached.pulls;
+      const pulls = (await entry.provider.listPullRequests(entry.credentials, { id: job.repoId, fullName: job.fullName }, PULLS_PER_REPO)).map((p) => ({ ...p, accountId: entry.info.id }));
+      this.pullsCache.set(key, { at: this.now(), pulls });
+      return pulls;
+    });
+    items.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    return { pulls: items, problems, fetchedAt: new Date(this.now()).toISOString(), watched };
   }
 
   async run(accountId: string, repoId: string, runId: string): Promise<RunDetail> {

@@ -1,6 +1,7 @@
-import type { JobInfo, RunStatus, StepInfo } from '../../shared/types';
+import type { ChecksState, JobInfo, ReviewState, RunStatus, StepInfo } from '../../shared/types';
+import { pickVersionFiles } from '../manifest';
 import { getJson, getPaged, getText, type HttpOptions } from './http';
-import type { Credentials, Identity, Provider, RepoBase, RepoRef, RunBase, RunDetailBase } from './types';
+import { ProviderError, type Credentials, type Identity, type Provider, type PullRequestBase, type RepoBase, type RepoRef, type RunBase, type RunDetailBase } from './types';
 
 export const GITHUB_API = 'https://api.github.com';
 
@@ -38,6 +39,10 @@ const ms = (from: string | null | undefined, to: string | null | undefined) => {
   return Number.isFinite(value) && value >= 0 ? value : null;
 };
 
+/** GitHub cancels a run after 35 days, so a longer span between start and last update is the record being touched later, not the run. */
+const LONGEST_RUN_MS = 35 * 24 * 3_600_000;
+const plausible = (value: number | null) => (value !== null && value > LONGEST_RUN_MS ? null : value);
+
 const firstLine = (text: string | null | undefined) => (text ?? '').split('\n')[0].trim();
 
 export function normalizeGithubRun(raw: any, repo: RepoRef): RunBase {
@@ -58,7 +63,7 @@ export function normalizeGithubRun(raw: any, repo: RepoRef): RunBase {
     status,
     createdAt: raw.created_at,
     startedAt,
-    durationMs: finished ? ms(startedAt, raw.updated_at) : null,
+    durationMs: finished ? plausible(ms(startedAt, raw.updated_at)) : null,
     attempt: raw.run_attempt ?? 1,
     url: raw.html_url,
   };
@@ -83,6 +88,30 @@ export function normalizeGithubJob(raw: any): JobInfo {
   };
 }
 
+/** What a commit's check runs add up to: any failure fails it, else anything unfinished keeps it pending. */
+export function summariseChecks(runs: { status?: string; conclusion?: string | null }[]): ChecksState {
+  if (runs.length === 0) return 'none';
+  const failed = runs.some((r) => r.status === 'completed' && ['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure'].includes(r.conclusion ?? ''));
+  if (failed) return 'failing';
+  return runs.some((r) => r.status !== 'completed') ? 'pending' : 'passing';
+}
+
+/** Each reviewer's latest decision counts: a request for changes blocks, an approval helps, comments and dismissed reviews say nothing. */
+export function summariseReviews(reviews: { user?: { login?: string } | null; state?: string }[], requested: number): ReviewState {
+  const latest = new Map<string, string>();
+  for (const r of reviews) {
+    const who = r.user?.login ?? '';
+    if (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED') latest.set(who, r.state);
+    else if (r.state === 'DISMISSED') latest.delete(who);
+  }
+  const states = [...latest.values()];
+  if (states.includes('CHANGES_REQUESTED')) return 'changes-requested';
+  if (states.includes('APPROVED')) return 'approved';
+  return requested > 0 ? 'review-required' : 'none';
+}
+
+const PULL_BATCH = 5;
+
 export function createGithubProvider(http: HttpOptions = {}): Provider {
   return {
     kind: 'github',
@@ -101,7 +130,7 @@ export function createGithubProvider(http: HttpOptions = {}): Provider {
 
     async listRepos(credentials): Promise<RepoBase[]> {
       const url = `${credentials.baseUrl}/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member`;
-      const repos = await getPaged<any>(url, headers(credentials), 500, http);
+      const repos = await getPaged<any>(url, headers(credentials), 500, { ...http, cache: credentials.cache });
       return repos.map((r) => ({
         id: r.full_name,
         fullName: r.full_name,
@@ -115,7 +144,7 @@ export function createGithubProvider(http: HttpOptions = {}): Provider {
     },
 
     async listRuns(credentials, repo, limit): Promise<RunBase[]> {
-      const { data } = await getJson<any>(`${credentials.baseUrl}/repos/${repo.id}/actions/runs?per_page=${limit}`, headers(credentials), http);
+      const { data } = await getJson<any>(`${credentials.baseUrl}/repos/${repo.id}/actions/runs?per_page=${limit}`, headers(credentials), { ...http, cache: credentials.cache });
       return (data.workflow_runs ?? []).map((run: any) => normalizeGithubRun(run, repo));
     },
 
@@ -126,6 +155,53 @@ export function createGithubProvider(http: HttpOptions = {}): Provider {
         getJson<any>(`${base}/jobs?per_page=100`, headers(credentials), http),
       ]);
       return { ...normalizeGithubRun(run.data, repo), jobs: (jobs.data.jobs ?? []).map(normalizeGithubJob) };
+    },
+
+    async listPullRequests(credentials, repo, limit): Promise<PullRequestBase[]> {
+      const options = { ...http, cache: credentials.cache };
+      const { data } = await getJson<any[]>(`${credentials.baseUrl}/repos/${repo.id}/pulls?state=open&per_page=${limit}&sort=updated&direction=desc`, headers(credentials), options);
+      const out: PullRequestBase[] = [];
+      for (let i = 0; i < data.length; i += PULL_BATCH) {
+        out.push(
+          ...(await Promise.all(
+            data.slice(i, i + PULL_BATCH).map(async (pr): Promise<PullRequestBase> => {
+              // Checks and reviews are extras: a pull request is still worth listing when either cannot be read.
+              const [checks, reviews] = await Promise.all([
+                getJson<any>(`${credentials.baseUrl}/repos/${repo.id}/commits/${encodeURIComponent(pr.head?.sha ?? '')}/check-runs?per_page=100`, headers(credentials), options).catch(() => undefined),
+                getJson<any[]>(`${credentials.baseUrl}/repos/${repo.id}/pulls/${pr.number}/reviews?per_page=100`, headers(credentials), options).catch(() => undefined),
+              ]);
+              return {
+                id: String(pr.number),
+                repoId: repo.id,
+                repoName: repo.fullName,
+                provider: 'github',
+                number: pr.number,
+                title: firstLine(pr.title) || `Pull request ${pr.number}`,
+                author: pr.user?.login ?? '',
+                branch: pr.head?.ref ?? '',
+                base: pr.base?.ref ?? '',
+                draft: Boolean(pr.draft),
+                createdAt: pr.created_at,
+                updatedAt: pr.updated_at ?? pr.created_at,
+                url: pr.html_url,
+                checks: checks ? summariseChecks(checks.data.check_runs ?? []) : 'none',
+                review: reviews ? summariseReviews(reviews.data, (pr.requested_reviewers ?? []).length) : 'none',
+              };
+            }),
+          )),
+        );
+      }
+      return out;
+    },
+
+    async findVersionFiles(credentials, repo, ref): Promise<string[]> {
+      try {
+        const { data } = await getJson<any>(`${credentials.baseUrl}/repos/${repo.id}/git/trees/${encodeURIComponent(ref)}?recursive=1`, headers(credentials), http);
+        return pickVersionFiles((data.tree ?? []).filter((e: any) => e.type === 'blob').map((e: any) => String(e.path)));
+      } catch (error) {
+        if (error instanceof ProviderError && error.code === 'not-found') return [];
+        throw error;
+      }
     },
 
     async fileAt(credentials, repo, ref, path): Promise<string | null> {

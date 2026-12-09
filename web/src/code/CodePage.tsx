@@ -18,7 +18,7 @@ export function gitUsable(version: string | null): boolean {
   return major > 2 || (major === 2 && minor >= 25);
 }
 
-/** The Code view: the repositories on this machine on the left, and the open one on the right. */
+/** The Git section: the repositories on this machine on the left, and the open one on the right. */
 export function CodePage({ poll = true }: { poll?: boolean }) {
   const { api, state } = useApp();
   const navigate = useNavigate();
@@ -41,7 +41,7 @@ export function CodePage({ poll = true }: { poll?: boolean }) {
     if (git) void load();
   }, [git, load]);
 
-  if (state && !git) return <Empty title="The Code view is part of the desktop app">Open ZT Pilot from the desktop app to work with the repositories on this machine. Everything here still works in the browser.</Empty>;
+  if (state && !git) return <Empty title="Git is part of the desktop app">Open ZT Pilot from the desktop app to work with the repositories on this machine. Everything here still works in the browser.</Empty>;
   if (info && !gitUsable(info.version))
     return (
       <Empty
