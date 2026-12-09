@@ -169,7 +169,9 @@ describe('the Repositories home page', () => {
   });
 
   it('keeps two accounts that have a repository of the same name apart', async () => {
-    open({}, { accounts: [a1, a2], repos: { a1: [repo('o/same')], a2: [repo('o/same', { accountId: 'a2' })] } });
+    // Both rows get the same push time, so the sort by push time cannot swap them.
+    const pushedAt = '2026-12-01T10:00:00.000Z';
+    open({}, { accounts: [a1, a2], repos: { a1: [repo('o/same', { pushedAt })], a2: [repo('o/same', { accountId: 'a2', pushedAt })] } });
     const rows = await screen.findAllByRole('button', { name: 'o/same' });
     expect(rows).toHaveLength(2);
     await userEvent.click(rows[1]);
