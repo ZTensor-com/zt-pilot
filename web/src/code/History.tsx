@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Picker } from '../components/Picker';
 import { Link } from 'react-router-dom';
 import type { Commit, RunOnCommit } from '../../../shared/git';
 import type { RunStatus } from '../../../shared/types';
@@ -275,13 +276,12 @@ export function RebaseDialog({ onto, onClose }: { onto: string; onClose: () => v
             <span className="plan-subject">
               <span className="measured">{r.sha.slice(0, 7)}</span> {r.subject}
             </span>
-            <select aria-label={`What to do with “${r.subject}”`} value={r.action} onChange={(e) => update(i, { action: e.target.value as Step })}>
-              {(Object.keys(STEP_WORD) as Step[]).map((k) => (
-                <option key={k} value={k}>
-                  {STEP_WORD[k]}
-                </option>
-              ))}
-            </select>
+            <Picker
+              label={`What to do with “${r.subject}”`}
+              value={r.action}
+              options={(Object.keys(STEP_WORD) as Step[]).map((k) => ({ value: k, label: STEP_WORD[k] }))}
+              onChange={(v) => update(i, { action: v as Step })}
+            />
             {r.action === 'reword' && <input className="plan-message" aria-label={`New message for “${r.subject}”`} value={r.message} onChange={(e) => update(i, { message: e.target.value })} />}
           </li>
         ))}

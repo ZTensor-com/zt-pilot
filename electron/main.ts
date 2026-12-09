@@ -7,6 +7,8 @@ import { startServer, type RunningServer } from './server';
 import { startUpdates } from './updater';
 
 const smoke = process.env.ZT_PILOT_SMOKE === '1';
+/** The same port every launch (see startServer). Another program on it only makes the app use a free one, with its settings starting fresh. */
+const PREFERRED_PORT = 47650;
 const token = newToken();
 let server: RunningServer | undefined;
 let main: BrowserWindow | undefined;
@@ -53,12 +55,13 @@ async function runSmoke(origin: string, window: BrowserWindow): Promise<void> {
     const withToken = await fetch(`${origin}/api/state`, { headers: { authorization: `Bearer ${token}` } });
     if (withToken.status !== 200) return fail(`/api/state with the token answered ${withToken.status}, not 200`);
     await new Promise<void>((resolve) => window.webContents.once('did-finish-load', () => resolve()));
-    const page = JSON.parse(await window.webContents.executeJavaScript(`JSON.stringify({ href: location.href, token: window.ztPilot && window.ztPilot.token, require: typeof require, process: typeof process, pick: typeof (window.ztPilot && window.ztPilot.pickFolder), notify: typeof (window.ztPilot && window.ztPilot.notify) })`)) as { href: string; token?: string; require: string; process: string; pick: string; notify: string };
+    const page = JSON.parse(await window.webContents.executeJavaScript(`JSON.stringify({ href: location.href, token: window.ztPilot && window.ztPilot.token, require: typeof require, process: typeof process, pick: typeof (window.ztPilot && window.ztPilot.pickFolder), notify: typeof (window.ztPilot && window.ztPilot.notify), quit: typeof (window.ztPilot && window.ztPilot.quit) })`)) as { href: string; token?: string; require: string; process: string; pick: string; notify: string; quit: string };
     if (page.href.includes(token)) return fail('the token is in the page address');
     if (!page.token || page.token !== token) return fail('the page did not get the token');
     if (page.require !== 'undefined' || page.process !== 'undefined') return fail('the page can reach Node');
     if (page.pick !== 'function') return fail('the folder picker is not exposed');
     if (page.notify !== 'function') return fail('notifications are not exposed');
+    if (page.quit !== 'function') return fail('quit is not exposed');
     console.log(`SMOKE OK (electron ${process.versions.electron}, node ${process.versions.node})`);
     app.exit(0);
   } catch (error) {
@@ -112,6 +115,10 @@ if (!app.requestSingleInstanceLock()) {
     shown.show();
     return true;
   });
+  ipcMain.handle('zt:quit', (event) => {
+    if (!server || !isAppUrl(event.senderFrame?.url ?? '', server.origin)) return;
+    app.quit();
+  });
   ipcMain.handle('zt:badge', (event, count: unknown) => {
     if (!server || !isAppUrl(event.senderFrame?.url ?? '', server.origin)) return;
     const n = cleanBadge(count);
@@ -119,7 +126,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   void app.whenReady().then(async () => {
-    server = await startServer({ home: defaultHome(), staticDir: path.join(app.getAppPath(), 'web/dist'), token });
+    server = await startServer({ home: defaultHome(), staticDir: path.join(app.getAppPath(), 'web/dist'), token, port: smoke ? 0 : PREFERRED_PORT });
     main = open(server.origin);
     main.on('closed', () => (main = undefined));
     if (smoke) await runSmoke(server.origin, main);

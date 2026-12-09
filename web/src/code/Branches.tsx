@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Picker } from '../components/Picker';
 import type { Branch } from '../../../shared/git';
 import { Empty, ErrorBlock, SkeletonRows } from '../components/States';
 import { useNow } from '../hooks';
@@ -75,16 +76,10 @@ export function Branches() {
         <button type="button" className="btn btn--primary" onClick={() => setDialog({ kind: 'new-branch' })}>
           New branch
         </button>
-        <label className="check">
+        <span className="check">
           When merging
-          <select value={merge} onChange={(e) => setMerge(e.target.value as MergeMode)} aria-label="How to merge">
-            {(Object.keys(MERGE_WORD) as MergeMode[]).map((m) => (
-              <option key={m} value={m}>
-                {MERGE_WORD[m]}
-              </option>
-            ))}
-          </select>
-        </label>
+          <Picker label="How to merge" value={merge} options={(Object.keys(MERGE_WORD) as MergeMode[]).map((m) => ({ value: m, label: MERGE_WORD[m] }))} onChange={(v) => setMerge(v as MergeMode)} />
+        </span>
       </div>
       {local.length === 0 ? (
         <Empty title="No branches yet">A branch appears once the first commit is made.</Empty>

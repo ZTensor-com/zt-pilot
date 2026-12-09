@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld(
     notify: (notice: { title: string; body: string; path: string }): Promise<boolean> => ipcRenderer.invoke('zt:notify', notice),
     /** Puts a number on the Dock icon; 0 clears it. */
     setBadge: (count: number): Promise<void> => ipcRenderer.invoke('zt:badge', count),
+    /** Quits the app, so it stops watching and notifying. Closing the window alone does not. */
+    quit: (): Promise<void> => ipcRenderer.invoke('zt:quit'),
     /** Calls the listener with the page to open when a notification is clicked. */
     onOpen: (listener: (path: string) => void): (() => void) => {
       const handler = (_event: unknown, path: unknown) => {

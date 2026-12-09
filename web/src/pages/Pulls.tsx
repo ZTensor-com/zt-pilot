@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { ChecksState, PullRequest, PullRequests, ReviewState } from '../../../shared/types';
 import { messageOf } from '../api';
@@ -21,11 +21,12 @@ const POLL_MS = 60_000;
 
 /** The open pull requests of the watched repositories, to read. Merging and reviewing stay on the provider's site, one click away. */
 export function Pulls() {
-  const { api, forcedRefreshes } = useApp();
+  const { api, forcedRefreshes, scope } = useApp();
   const [data, setData] = useState<PullRequests>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const now = useNow(30_000);
+  const pulls = useMemo(() => (data ? data.pulls.filter((p) => !scope || p.accountId === scope) : []), [data, scope]);
   const started = useRef(forcedRefreshes);
 
   const load = useCallback(
@@ -57,7 +58,7 @@ export function Pulls() {
     <>
       <div className="page-head">
         <h1>Pull requests</h1>
-        <p className="lead">{data ? `${count(data.pulls.length, 'open pull request')} in ${count(data.watched, 'repository', 'repositories')}.` : 'Reading your pull requests.'}</p>
+        <p className="lead">{data ? (scope ? `${count(pulls.length, 'open pull request')}.` : `${count(data.pulls.length, 'open pull request')} in ${count(data.watched, 'repository', 'repositories')}.`) : 'Reading your pull requests.'}</p>
       </div>
       {data?.problems.map((p, i) => (
         <p key={i} className="banner banner--bad" role="alert">
@@ -79,8 +80,8 @@ export function Pulls() {
           Pick the repositories to follow, and their open pull requests appear here.
         </Empty>
       )}
-      {data && data.watched > 0 && data.pulls.length === 0 && <Empty title="No open pull requests.">Nothing is waiting in the repositories you watch.</Empty>}
-      {data && data.pulls.length > 0 && <PullTable pulls={data.pulls} now={now} />}
+      {data && data.watched > 0 && pulls.length === 0 && <Empty title="No open pull requests.">Nothing is waiting in the repositories you watch.</Empty>}
+      {data && pulls.length > 0 && <PullTable pulls={pulls} now={now} />}
     </>
   );
 }

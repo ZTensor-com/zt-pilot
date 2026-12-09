@@ -391,7 +391,7 @@ describe('a merge in progress', () => {
 
 describe('the desktop bridge', () => {
   it('fills in the folder from the system picker when the app offers one', async () => {
-    window.ztPilot = { token: 't', pickFolder: vi.fn().mockResolvedValue('/Users/me/chosen'), reveal: vi.fn(), notify: vi.fn(), setBadge: vi.fn(), onOpen: vi.fn(() => () => undefined) };
+    window.ztPilot = { token: 't', pickFolder: vi.fn().mockResolvedValue('/Users/me/chosen'), reveal: vi.fn(), notify: vi.fn(), setBadge: vi.fn(), quit: vi.fn(), onOpen: vi.fn(() => () => undefined) };
     try {
       open('/code', fakeApi(fakeGit({ repos: vi.fn().mockResolvedValue([]) })));
       await userEvent.click(await screen.findByRole('button', { name: 'Add a repository' }));

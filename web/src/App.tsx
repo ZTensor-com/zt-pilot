@@ -5,6 +5,7 @@ import { Shell } from './components/Shell';
 import { useApp } from './context';
 import { Accounts } from './pages/Accounts';
 import { Activity } from './pages/Activity';
+import { About } from './pages/About';
 import { Appearance } from './pages/Appearance';
 import { Notifications } from './pages/Notifications';
 import { Pulls } from './pages/Pulls';
@@ -42,6 +43,7 @@ export function App() {
           <Route path="repositories" element={<Repositories />} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="appearance" element={<Appearance />} />
+          <Route path="about" element={<About />} />
         </Route>
         <Route path="/accounts" element={<MovedTo to="/settings/accounts" />} />
         <Route path="/repositories" element={<MovedTo to="/settings/repositories" />} />

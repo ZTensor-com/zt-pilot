@@ -27,6 +27,10 @@ export function Settings() {
             <Icon name="contrast" />
             Appearance
           </NavLink>
+          <NavLink to="/settings/about">
+            <Icon name="info" />
+            About
+          </NavLink>
         </nav>
         <div className="settings-main">
           <Outlet />

@@ -47,18 +47,31 @@ const titles = () => screen.queryAllByRole('link', { name: /^Change \d/ }).map((
 beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
+/** The names of a drop-down's choices, read by opening it and closing it again. */
+async function choicesOf(name: string) {
+  await userEvent.click(screen.getByRole('combobox', { name }));
+  const names = within(screen.getByRole('listbox', { name })).getAllByRole('option').map((o) => o.textContent);
+  await userEvent.keyboard('{Escape}');
+  return names;
+}
+
+/** Opens a drop-down and clicks one of its choices. */
+async function choose(name: string, option: string) {
+  await userEvent.click(screen.getByRole('combobox', { name }));
+  await userEvent.click(within(screen.getByRole('listbox', { name })).getByRole('option', { name: option }));
+}
+
 describe('filtering by branch, person and version', () => {
   it('offers the branches, people and versions that exist, and narrows the runs to the one chosen', async () => {
     open();
     await screen.findAllByRole('link', { name: /^Change \d/ });
     expect(titles()).toHaveLength(3);
 
-    const branch = screen.getByRole('combobox', { name: 'Branch' });
-    expect(within(branch).getAllByRole('option').map((o) => o.textContent)).toEqual(['All branches', 'main', 'feat/x']);
-    await userEvent.selectOptions(branch, 'main');
+    expect(await choicesOf('Branch')).toEqual(['All branches', 'main', 'feat/x']);
+    await choose('Branch', 'main');
     expect(titles()).toEqual(['Change 3', 'Change 1']);
 
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Person' }), 'bob');
+    await choose('Person', 'bob');
     expect(titles()).toEqual(['Change 3']);
     expect(screen.getByLabelText('address')).toHaveTextContent('branch=main');
     expect(screen.getByLabelText('address')).toHaveTextContent('person=bob');
@@ -67,11 +80,10 @@ describe('filtering by branch, person and version', () => {
   it('filters by version, including the runs that have none', async () => {
     open();
     await screen.findAllByRole('link', { name: /^Change \d/ });
-    const version = screen.getByRole('combobox', { name: 'Version' });
-    expect(within(version).getAllByRole('option').map((o) => o.textContent)).toEqual(['All versions', '1.1.0-SNAPSHOT', '1.0.0', 'No version']);
-    await userEvent.selectOptions(version, '1.0.0');
+    expect(await choicesOf('Version')).toEqual(['All versions', '1.1.0-SNAPSHOT', '1.0.0', 'No version']);
+    await choose('Version', '1.0.0');
     expect(titles()).toEqual(['Change 1']);
-    await userEvent.selectOptions(version, 'No version');
+    await choose('Version', 'No version');
     expect(titles()).toEqual(['Change 3']);
   });
 
@@ -79,7 +91,7 @@ describe('filtering by branch, person and version', () => {
     open('/?view=runs&person=ada');
     await screen.findAllByRole('link', { name: /^Change \d/ });
     expect(titles()).toEqual(['Change 1']);
-    expect(screen.getByRole('combobox', { name: 'Person' })).toHaveValue('ada');
+    expect(screen.getByRole('combobox', { name: 'Person' })).toHaveTextContent('ada');
   });
 
   it('clears them all with Clear filters', async () => {
@@ -101,9 +113,9 @@ describe('saved views', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(titles()).toHaveLength(3);
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Saved views' }), 'Failing on main');
+    await choose('Saved views', 'Failing on main');
     expect(titles()).toEqual(['Change 1']);
-    expect(screen.getByRole('combobox', { name: 'Saved views' })).toHaveValue('Failing on main');
+    expect(screen.getByRole('combobox', { name: 'Saved views' })).toHaveTextContent('Failing on main');
   });
 
   it('saves with Enter, and then offers to delete it instead of saving it again', async () => {
@@ -176,5 +188,45 @@ describe('the Repositories view', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Repositories' }));
     expect(screen.getByLabelText('address')).toHaveTextContent('view=repos');
     expect(screen.getByRole('button', { name: 'Repositories' })).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+describe('looking at one workflow', () => {
+  const drilled = '/?view=runs&account=a1&repo=o%2Fr&workflow=CI';
+
+  it('says which workflow the runs are for, and offers a way back to all of them', async () => {
+    open(drilled);
+    await screen.findAllByRole('link', { name: /^Change \d/ });
+    expect(screen.getByText(/Only the workflow/)).toHaveTextContent('CI');
+    await userEvent.click(screen.getByRole('button', { name: 'Show all workflows' }));
+    expect(screen.queryByText(/Only the workflow/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('address')).toHaveTextContent(/^$/);
+    expect(screen.getByRole('button', { name: 'Workflows' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('shows every workflow again when you go back to the Workflows tab, not just the one you looked into', async () => {
+    open(drilled);
+    await screen.findAllByRole('link', { name: /^Change \d/ });
+    await userEvent.click(screen.getByRole('button', { name: 'Workflows' }));
+    expect(screen.queryByText(/Only the workflow/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('address')).toHaveTextContent(/^$/);
+  });
+
+  it('keeps the filters you chose yourself when you leave a workflow', async () => {
+    open(`${drilled}&branch=main&person=bob`);
+    await screen.findAllByRole('link', { name: /^Change \d/ });
+    await userEvent.click(screen.getByRole('button', { name: 'Workflows' }));
+    expect(screen.getByLabelText('address')).toHaveTextContent('branch=main');
+    expect(screen.getByLabelText('address')).toHaveTextContent('person=bob');
+    expect(screen.getByLabelText('address')).not.toHaveTextContent('workflow=');
+    expect(screen.getByLabelText('address')).not.toHaveTextContent('repo=');
+  });
+
+  it('leaves a repository you chose yourself alone when no workflow is picked', async () => {
+    open('/?view=runs&account=a1&repo=o%2Fr');
+    await screen.findAllByRole('link', { name: /^Change \d/ });
+    await userEvent.click(screen.getByRole('button', { name: 'Workflows' }));
+    expect(screen.getByLabelText('address')).toHaveTextContent('repo=o%2Fr');
+    expect(screen.getByLabelText('address')).not.toHaveTextContent('view=');
   });
 });

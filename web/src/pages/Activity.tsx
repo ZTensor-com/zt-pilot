@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { AccountInfo, Problem, RunStatus } from '../../../shared/types';
 import { GithubSignIn } from '../components/GithubSignIn';
+import { Picker } from '../components/Picker';
 import { Empty, ErrorBlock, SkeletonRows } from '../components/States';
 import { Readings } from '../components/Readings';
 import { RepoTable } from '../components/RepoTable';
@@ -17,14 +18,16 @@ const STATUSES: RunStatus[] = ['waiting', 'failed', 'running', 'queued', 'succes
 const PAGE = 100;
 
 export function Activity() {
-  const { state, activity, activityError, activityLoading, refreshActivity } = useApp();
+  const { state, activity, activityError, activityLoading, refreshActivity, scope } = useApp();
   const [params, setParams] = useSearchParams();
   const [shown, setShown] = useState(PAGE);
   const search = useRef<HTMLInputElement>(null);
 
   const view = params.get('view') === 'runs' ? 'runs' : params.get('view') === 'repos' ? 'repos' : 'workflows';
   const status = STATUSES.find((s) => s === params.get('status'));
-  const account = params.get('account') ?? undefined;
+  /** An account in the address (from opening a workflow) wins; otherwise the account chosen in the account menu, if any. */
+  const addressAccount = params.get('account') ?? undefined;
+  const account = addressAccount ?? scope;
   const repo = params.get('repo') ?? undefined;
   const workflow = params.get('workflow') ?? undefined;
   const branch = params.get('branch') ?? undefined;
@@ -32,6 +35,15 @@ export function Activity() {
   const version = params.get('version') ?? undefined;
   const text = params.get('q') ?? '';
   const set = (name: string, value: string | undefined) => setParams(setParam(params, name, value), { replace: true });
+  /**
+   * Opening one workflow sets its account, repository and name together. Leaving it undoes those three, so the list shows
+   * every workflow again, and keeps whatever the person chose themselves (branch, person, version, search).
+   */
+  const leaveWorkflow = () => {
+    let next = new URLSearchParams(params);
+    for (const name of ['workflow', 'account', 'repo', 'view']) next = setParam(next, name, undefined);
+    setParams(next, { replace: true });
+  };
 
   const runs = activity?.runs ?? [];
   const live = runs.some((r) => ACTIVE.includes(r.status));
@@ -66,9 +78,9 @@ export function Activity() {
 
   const repoOptions = useMemo(() => {
     const seen = new Map<string, { id: string; name: string; account: string }>();
-    for (const r of runs) seen.set(`${r.accountId}\u0000${r.repoId}`, { id: r.repoId, name: r.repoName, account: r.accountId });
+    for (const r of runs) if (!account || r.accountId === account) seen.set(`${r.accountId}\u0000${r.repoId}`, { id: r.repoId, name: r.repoName, account: r.accountId });
     return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [runs]);
+  }, [runs, account]);
 
   // The choices for the three new filters come from every run, not the filtered ones, so a choice never vanishes once made.
   const choices = useMemo(() => {
@@ -95,7 +107,7 @@ export function Activity() {
     setViewError(undefined);
   };
 
-  const filtered = Boolean(status || account || repo || workflow || branch || person || version || text);
+  const filtered = Boolean(status || addressAccount || repo || workflow || branch || person || version || text);
   const repos = useMemo(() => (view === 'repos' ? repoRows(filteredRuns) : []), [view, filteredRuns]);
   const noAccounts = state !== undefined && state.accounts.length === 0;
 
@@ -127,7 +139,7 @@ export function Activity() {
 
       <div className="toolbar" role="search">
         <div className="seg" role="group" aria-label="View">
-          <button type="button" aria-pressed={view === 'workflows'} onClick={() => set('view', undefined)}>
+          <button type="button" aria-pressed={view === 'workflows'} onClick={() => (workflow ? leaveWorkflow() : set('view', undefined))}>
             Workflows
           </button>
           <button type="button" aria-pressed={view === 'runs'} onClick={() => set('view', 'runs')}>
@@ -148,68 +160,23 @@ export function Activity() {
           ))}
         </div>
         <div className="fields">
-          {accounts.size > 1 && (
-            <label className="field-inline">
-              <span className="visually-hidden">Account</span>
-              <select value={account ?? ''} onChange={(e) => set('account', e.target.value || undefined)}>
-                <option value="">All accounts</option>
-                {[...accounts.values()].map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.login}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label className="field-inline">
-            <span className="visually-hidden">Repository</span>
-            <select value={repo ? `${account ?? ''}\u0000${repo}` : ''} onChange={(e) => {
-              const [a, r] = e.target.value.split('\u0000');
-              const next = setParam(setParam(params, 'repo', r || undefined), 'account', a || undefined);
-              setParams(next, { replace: true });
-            }}>
-              <option value="">All repositories</option>
-              {repoOptions.map((r) => (
-                <option key={`${r.account}${r.id}`} value={`${r.account}\u0000${r.id}`}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field-inline">
-            <span className="visually-hidden">Branch</span>
-            <select value={branch ?? ''} onChange={(e) => set('branch', e.target.value || undefined)}>
-              <option value="">All branches</option>
-              {choices.branches.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field-inline">
-            <span className="visually-hidden">Person</span>
-            <select value={person ?? ''} onChange={(e) => set('person', e.target.value || undefined)}>
-              <option value="">Everyone</option>
-              {choices.people.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field-inline">
-            <span className="visually-hidden">Version</span>
-            <select value={version ?? ''} onChange={(e) => set('version', e.target.value || undefined)}>
-              <option value="">All versions</option>
-              {choices.versions.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-              {choices.hasUnversioned && <option value={NO_VERSION}>No version</option>}
-            </select>
-          </label>
+          <Picker
+            label="Repository"
+            value={repo ? `${account ?? ''}\u0000${repo}` : ''}
+            options={[{ value: '', label: 'All repositories' }, ...repoOptions.map((r) => ({ value: `${r.account}\u0000${r.id}`, label: r.name }))]}
+            onChange={(v) => {
+              const [a, r] = v.split('\u0000');
+              setParams(setParam(setParam(params, 'repo', r || undefined), 'account', a || undefined), { replace: true });
+            }}
+          />
+          <Picker label="Branch" value={branch ?? ''} options={[{ value: '', label: 'All branches' }, ...choices.branches.map((b) => ({ value: b, label: b }))]} onChange={(v) => set('branch', v || undefined)} />
+          <Picker label="Person" value={person ?? ''} options={[{ value: '', label: 'Everyone' }, ...choices.people.map((p) => ({ value: p, label: p }))]} onChange={(v) => set('person', v || undefined)} />
+          <Picker
+            label="Version"
+            value={version ?? ''}
+            options={[{ value: '', label: 'All versions' }, ...choices.versions.map((v) => ({ value: v, label: v })), ...(choices.hasUnversioned ? [{ value: NO_VERSION, label: 'No version' }] : [])]}
+            onChange={(v) => set('version', v || undefined)}
+          />
           <label className="field-inline field-search">
             <span className="visually-hidden">Search runs</span>
             <input ref={search} type="search" name="q" value={text} placeholder="Search, or press /" autoComplete="off" onChange={(e) => set('q', e.target.value || undefined)} />
@@ -222,23 +189,15 @@ export function Activity() {
         </div>
         <div className="views" role="group" aria-label="Views">
           {views.length > 0 && (
-            <label className="field-inline">
-              <span className="visually-hidden">Saved views</span>
-              <select
-                value={activeView?.name ?? ''}
-                onChange={(e) => {
-                  const chosen = views.find((v) => v.name === e.target.value);
-                  if (chosen) setParams(new URLSearchParams(chosen.query), { replace: true });
-                }}
-              >
-                <option value="">Saved views</option>
-                {views.map((v) => (
-                  <option key={v.name} value={v.name}>
-                    {v.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <Picker
+              label="Saved views"
+              value={activeView?.name ?? ''}
+              options={[{ value: '', label: 'Saved views' }, ...views.map((v) => ({ value: v.name, label: v.name }))]}
+              onChange={(name) => {
+                const chosen = views.find((v) => v.name === name);
+                if (chosen) setParams(new URLSearchParams(chosen.query), { replace: true });
+              }}
+            />
           )}
           {activeView && (
             <button
@@ -288,7 +247,10 @@ export function Activity() {
       </div>
       {workflow && (
         <p className="scope">
-          Only the workflow <strong>{workflow}</strong>.
+          Only the workflow <strong>{workflow}</strong>.{' '}
+          <button type="button" className="btn btn--quiet" onClick={leaveWorkflow}>
+            Show all workflows
+          </button>
         </p>
       )}
 

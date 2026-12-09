@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { Picker } from '../components/Picker';
 import type { AccountInfo, RepoInfo } from '../../../shared/types';
 import { messageOf } from '../api';
 import { Empty, ErrorBlock, SkeletonRows } from '../components/States';
@@ -125,17 +126,7 @@ export function Repositories() {
         </div>
         <div className="fields">
           {accounts.length > 1 && (
-            <label className="field-inline">
-              <span className="visually-hidden">Account</span>
-              <select value={account} onChange={(e) => set('account', e.target.value || undefined)}>
-                <option value="">All accounts</option>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.login}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <Picker label="Account" value={account} options={[{ value: '', label: 'All accounts' }, ...accounts.map((a) => ({ value: a.id, label: a.login }))]} onChange={(v) => set('account', v || undefined)} />
           )}
           <label className="field-inline field-search">
             <span className="visually-hidden">Search repositories</span>

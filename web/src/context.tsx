@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { Activity, AppState } from '../../shared/types';
 import { messageOf, type Api } from './api';
 import { ACTIVE } from './lib/derive';
+import { readScope, writeScope } from './lib/scope';
 import { useNotifications } from './notifications';
 
 export interface AppCtx {
@@ -17,6 +18,9 @@ export interface AppCtx {
   refreshActivity: (force?: boolean) => Promise<void>;
   /** How many times the person asked for a fresh look, so other pages can look again too. */
   forcedRefreshes: number;
+  /** The one account the app is showing, or undefined for all of them. An account that is no longer signed in is never the scope. */
+  scope: string | undefined;
+  setScope: (accountId: string | undefined) => void;
 }
 
 const Context = createContext<AppCtx | undefined>(undefined);
@@ -42,6 +46,7 @@ export function AppProvider({ api, poll = true, children }: { api: Api; poll?: b
   const [activityLoading, setActivityLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState<number>();
   const [forcedRefreshes, setForcedRefreshes] = useState(0);
+  const [chosenScope, setChosenScope] = useState(readScope);
   const busy = useRef(false);
   const level = useNotifications(activity);
   const wanted = useRef(level !== 'off');
@@ -110,9 +115,16 @@ export function AppProvider({ api, poll = true, children }: { api: Api; poll?: b
     };
   }, [poll, refreshActivity]);
 
+  // Looking at an account that has since been signed out would show nothing, so it counts as looking at all of them.
+  const scope = chosenScope && (!state || state.accounts.some((a) => a.id === chosenScope)) ? chosenScope : undefined;
+  const setScope = useCallback((accountId: string | undefined) => {
+    writeScope(accountId);
+    setChosenScope(accountId);
+  }, []);
+
   const value = useMemo<AppCtx>(
-    () => ({ api, state, stateError, reloadState, activity, activityError, activityLoading, updatedAt, refreshActivity, forcedRefreshes }),
-    [api, state, stateError, reloadState, activity, activityError, activityLoading, updatedAt, refreshActivity, forcedRefreshes],
+    () => ({ api, state, stateError, reloadState, activity, activityError, activityLoading, updatedAt, refreshActivity, forcedRefreshes, scope, setScope }),
+    [api, state, stateError, reloadState, activity, activityError, activityLoading, updatedAt, refreshActivity, forcedRefreshes, scope, setScope],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

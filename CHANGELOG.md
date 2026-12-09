@@ -5,6 +5,30 @@ so a version needs its section here before its tag is pushed.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-09
+
+### Added
+
+- **An account menu** replaces the Settings button: the picture at the right of the header. It chooses which account
+  the app shows (all of them, or one, kept for next time, applied to Activity and Pull requests), and holds Add an
+  account, Settings, Sign out and, in the desktop app, Quit ZT Pilot. The Account filter on the Activity page is gone,
+  because the menu does that job.
+- **Settings, About** shows the version that is running.
+- An account with no picture, or whose picture does not load, gets a pattern drawn from its name, in the style GitHub uses,
+  instead of a letter. It is the same every time and needs no network.
+
+### Fixed
+
+- The desktop app forgot its settings every time it was opened (theme, notifications, saved views), because it listened on
+  a different port each launch and the page's saved settings belong to its address. It now uses the same port every time,
+  and a free one if another program has it.
+- Drop-down lists (branch, person, version, repository, account, saved views, and the ones in the Git section) opened
+  in the wrong place, or on the wrong screen, on a second monitor in the desktop app. They are now drawn inside the
+  window, work from the keyboard (arrows, Enter, Escape, type to jump) and look the same everywhere.
+- Opening one workflow set its account, repository and name as filters, and the Workflows tab kept them, so only that
+  workflow showed until Clear filters was pressed. The Workflows tab now shows every workflow again, keeping only the
+  branch, person, version and search you chose yourself, and the workflow note has a "Show all workflows" button.
+
 ## [Unreleased]
 
 ## [0.2.1] - 2026-12-09

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Picker } from '../components/Picker';
 import { Link, NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import type { InProgress } from '../../../shared/git';
 import { useApp } from '../context';
@@ -89,14 +90,12 @@ export function RepoView() {
           ) : link.candidates.length > 1 ? (
             <>
               Which account owns {link.fullName}?{' '}
-              <select aria-label="Account for this repository" value="" onChange={(e) => e.target.value && void s.api.link(s.id, e.target.value).then(s.reloadRepos)}>
-                <option value="">Choose one</option>
-                {link.candidates.map((id) => (
-                  <option key={id} value={id}>
-                    {state?.accounts.find((a) => a.id === id)?.login ?? id}
-                  </option>
-                ))}
-              </select>
+<Picker
+                label="Account for this repository"
+                value=""
+                options={[{ value: '', label: 'Choose one' }, ...link.candidates.map((id) => ({ value: id, label: state?.accounts.find((a) => a.id === id)?.login ?? id }))]}
+                onChange={(v) => void s.api.link(s.id, v).then(s.reloadRepos)}
+              />
             </>
           ) : link.fullName ? (
             <>
@@ -111,28 +110,23 @@ export function RepoView() {
 
         <div className="repo-bar">
           {st && (
-            <label className="branch-pick">
-              <span className="visually-hidden">Branch</span>
-              <select
+            <span className="branch-pick">
+              <Picker
+                label="Branch"
                 value={st.branch ?? '__detached__'}
                 disabled={s.busy}
-                onChange={(e) => {
-                  if (e.target.value === '__new__') setNewBranch(true);
-                  else void s.act({ type: 'checkout', target: e.target.value });
+                options={[
+                  ...(st.detached ? [{ value: '__detached__', label: `Detached at ${st.head?.slice(0, 7)}` }] : []),
+                  ...(!st.hasCommits && st.branch ? [{ value: st.branch, label: st.branch }] : []),
+                  ...(branches.data?.filter((b) => !b.remote).map((b) => ({ value: b.name, label: b.name })) ?? []),
+                  { value: '__new__', label: 'New branch…' },
+                ]}
+                onChange={(v) => {
+                  if (v === '__new__') setNewBranch(true);
+                  else void s.act({ type: 'checkout', target: v });
                 }}
-              >
-                {st.detached && <option value="__detached__">Detached at {st.head?.slice(0, 7)}</option>}
-                {!st.hasCommits && st.branch && <option value={st.branch}>{st.branch}</option>}
-                {branches.data
-                  ?.filter((b) => !b.remote)
-                  .map((b) => (
-                    <option key={b.name} value={b.name}>
-                      {b.name}
-                    </option>
-                  ))}
-                <option value="__new__">New branch…</option>
-              </select>
-            </label>
+              />
+            </span>
           )}
           {st && (
             <span className="sync-state faint" role="status">
@@ -152,11 +146,16 @@ export function RepoView() {
               <button type="button" className="btn" disabled={s.busy || !st?.upstream} title={st?.upstream ? undefined : 'This branch is not tracking a remote branch yet'} onClick={() => void s.act({ type: 'pull', strategy })}>
                 Pull{st && st.behind > 0 ? ` (${st.behind})` : ''}
               </button>
-              <select aria-label="How to pull" value={strategy} onChange={(e) => setPull(e.target.value as Strategy)}>
-                <option value="ff-only">Fast-forward only</option>
-                <option value="merge">Merge</option>
-                <option value="rebase">Rebase</option>
-              </select>
+              <Picker
+                label="How to pull"
+                value={strategy}
+                options={[
+                  { value: 'ff-only', label: 'Fast-forward only' },
+                  { value: 'merge', label: 'Merge' },
+                  { value: 'rebase', label: 'Rebase' },
+                ]}
+                onChange={(v) => setPull(v as Strategy)}
+              />
             </span>
             <button type="button" className="btn btn--primary" disabled={s.busy || !st?.branch || !st.hasCommits} onClick={() => void push()}>
               Push{st && st.ahead > 0 ? ` (${st.ahead})` : ''}

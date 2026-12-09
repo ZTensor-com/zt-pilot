@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { useApp } from '../context';
 import { useNow } from '../hooks';
 import { formatAgo } from '../lib/format';
+import { AccountMenu } from './AccountMenu';
 import { Icon, Logo } from './Icon';
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -39,9 +40,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <button type="button" className="icon-btn" aria-label={activityLoading ? 'Refreshing' : 'Refresh'} title="Refresh" onClick={() => void refreshActivity(true)} disabled={activityLoading} aria-busy={activityLoading}>
               <Icon name="refresh" className={activityLoading ? 'icon--spin' : undefined} />
             </button>
-            <NavLink to="/settings" className="icon-btn" aria-label="Settings" title="Settings">
-              <Icon name="settings" />
-            </NavLink>
+            <AccountMenu />
           </div>
         </div>
       </header>
