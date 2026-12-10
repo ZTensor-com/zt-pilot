@@ -1,5 +1,5 @@
 import type { Branch, Commit, CommitDetail, ConfirmRequest, ConflictVersions, Diff, GitAction, GitConfig, GitInfo, GitStatus, Identity, LfsInfo, LocalRepo, LogQuery, Operation, PushPreview, ReflogEntry, Remote, RunOnCommit, Stash, Submodule, Tag, TrashBatch, UndoSnapshot, BlameLine, Worktree } from '../../shared/git';
-import type { AccountInfo, Activity, AppState, ProviderKind, PullRequests, RepoInfo, RunDetail, SignInFlow, SignInResult } from '../../shared/types';
+import type { AccountInfo, Activity, AppState, ProviderKind, PullRequests, RepoBranches, RepoInfo, RunDetail, SignInFlow, SignInResult } from '../../shared/types';
 
 export class ApiError extends Error {
   constructor(
@@ -88,6 +88,8 @@ export const api = {
   setWatched: (accountId: string, repoIds: string[], watched: boolean) => request<void>('/api/watched', { method: 'PUT', body: { accountId, repoIds, watched } }),
   activity: (refresh = false) => request<Activity>(`/api/activity${refresh ? '?refresh=1' : ''}`),
   pulls: (refresh = false) => request<PullRequests>(`/api/pulls${refresh ? '?refresh=1' : ''}`),
+  /** The branches of a watched repository: only the default branch unless `all`. */
+  branches: (account: string, repo: string, options: { all?: boolean; refresh?: boolean } = {}) => request<RepoBranches>(`/api/branches${query({ account, repo, all: options.all, refresh: options.refresh })}`),
   run: (account: string, repo: string, run: string) => request<RunDetail>(`/api/run?account=${q(account)}&repo=${q(repo)}&run=${q(run)}`),
   startSignIn: () => request<SignInFlow>('/api/auth/github/start', { method: 'POST', body: {} }),
   checkSignIn: (id: string) => request<SignInResult>(`/api/auth/github/${q(id)}`),

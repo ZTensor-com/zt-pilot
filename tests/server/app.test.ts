@@ -92,6 +92,29 @@ describe('the api', () => {
     expect(response.json()).toMatchObject({ id: '77', repoId: 'o/r', jobs: [] });
   });
 
+  it('lists the branches of a watched repository, the default one alone unless all are asked for', async () => {
+    const { app, github } = setup();
+    github.calls.listBranches = 0;
+    const id = (await post(app, '/api/accounts', { provider: 'github', token: 'ghp-ada' })).json().id;
+    await app.inject({ method: 'PUT', url: '/api/watched', payload: JSON.stringify({ accountId: id, repoIds: ['o/r'], watched: true }), headers: { 'content-type': 'application/json', ...local } });
+    const url = (more = '') => `/api/branches?account=${id}&repo=${encodeURIComponent('o/r')}${more}`;
+    const one = await app.inject({ method: 'GET', url: url(), headers: local });
+    expect(one.statusCode).toBe(200);
+    expect(one.json()).toMatchObject({ repoId: 'o/r', complete: false });
+    expect(github.calls.listBranches).toBe(0);
+    const every = await app.inject({ method: 'GET', url: url('&all=1&refresh=1'), headers: local });
+    expect(every.json()).toMatchObject({ complete: true });
+    expect(github.calls.listBranches).toBe(1);
+  });
+
+  it('refuses a branches request without an account and repository, and one for a repository that is not watched', async () => {
+    const { app } = setup();
+    const id = (await post(app, '/api/accounts', { provider: 'github', token: 'ghp-ada' })).json().id;
+    expect((await app.inject({ method: 'GET', url: '/api/branches?repo=o%2Fr', headers: local })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: `/api/branches?account=${id}`, headers: local })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: `/api/branches?account=${id}&repo=o%2Fr`, headers: local })).statusCode).toBe(404);
+  });
+
   it('keeps unknown api paths as errors rather than pages', async () => {
     const { app } = setup();
     expect((await app.inject({ method: 'GET', url: '/api/nothing', headers: local })).statusCode).toBe(404);

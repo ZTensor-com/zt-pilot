@@ -13,12 +13,16 @@ export function Shell({ children }: { children: ReactNode }) {
     <>
       <header className="topbar">
         <div className="container bar-inner">
-          <Link to="/" className="brand" aria-label="ZT Pilot, activity">
+          <Link to="/" className="brand" aria-label="ZT Pilot, repositories">
             <Logo />
             <span className="wordmark">ZT Pilot</span>
           </Link>
           <nav aria-label="Sections" className="tabs">
             <NavLink to="/" end>
+              <Icon name="repo" size={16} />
+              Repositories
+            </NavLink>
+            <NavLink to="/activity">
               <Icon name="activity" size={16} />
               Activity
             </NavLink>

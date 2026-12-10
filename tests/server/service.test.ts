@@ -627,3 +627,152 @@ describe('answers the provider says have not changed', () => {
     expect(seen[0]).not.toBe(seen[1]);
   });
 });
+
+describe('branches', () => {
+  const pom = (version: string) => `<project><artifactId>a</artifactId><version>${version}</version></project>`;
+  const branch = (name: string, sha: string, commit: { author: string; subject: string; committedAt: string } | null = null) => ({ name, sha, protected: false, commit });
+  const said = (committedAt: string, subject = 'Work') => ({ author: 'Ada', subject, committedAt });
+  const watch = async (github: ReturnType<typeof fakeProvider>) => {
+    const made = makeService({ github });
+    const ada = await made.service.addAccount({ provider: 'github', token: 'ghp-ada' });
+    await made.service.setWatched(ada.id, ['o/r'], true);
+    return { ...made, ada };
+  };
+  const script = (over: Parameters<typeof fakeProvider>[1] = {}) => fakeProvider('github', { tokens: { 'ghp-ada': 'ada' }, runs: { 'o/r': [] }, ...over });
+
+  it('gives only the default branch, with its version and commit, until the rest are asked for', async () => {
+    const github = script({ branches: { 'o/r': [branch('main', 'm1'), branch('feat', 'f1')] }, commits: { m1: said('2026-12-03T10:00:00Z', 'Release') }, poms: { m1: pom('1.4.0') } });
+    const { service, ada } = await watch(github);
+    const result = await service.branches(ada.id, 'o/r', { all: false });
+    expect(result).toMatchObject({ accountId: ada.id, repoId: 'o/r', repoName: 'o/r', defaultBranch: 'main', truncated: false, complete: false });
+    expect(result.branches).toEqual([
+      { name: 'main', sha: 'm1', isDefault: true, protected: false, committedAt: '2026-12-03T10:00:00Z', author: 'Ada', subject: 'Release', version: '1.4.0', ahead: null, behind: null, run: null, pull: null },
+    ]);
+    expect(github.calls.listBranches).toBe(0);
+  });
+
+  it('reads the pull requests only when every branch is asked for, because the default branch has none and each costs requests', async () => {
+    const github = script({ branches: { 'o/r': [branch('main', 'm1')] }, pulls: { 'o/r': [pull()] } });
+    const { service, ada } = await watch(github);
+    await service.branches(ada.id, 'o/r', { all: false });
+    expect(github.calls.listPullRequests).toBe(0);
+    await service.branches(ada.id, 'o/r', { all: true });
+    expect(github.calls.listPullRequests).toBe(1);
+  });
+
+  it('has no branches for a repository that has none yet', async () => {
+    const { service, ada } = await watch(script({ branches: { 'o/r': [] } }));
+    expect(await service.branches(ada.id, 'o/r', { all: false })).toMatchObject({ branches: [], complete: false });
+    expect((await service.branches(ada.id, 'o/r', { all: true })).branches).toEqual([]);
+  });
+
+  it('lists every branch, the default first and then the newest commit first, ties by name', async () => {
+    const github = script({
+      branches: { 'o/r': [branch('b', 'b1'), branch('a', 'a1'), branch('main', 'm1'), branch('new', 'n1')] },
+      commits: { m1: said('2026-12-01T10:00:00Z'), a1: said('2026-12-02T10:00:00Z'), b1: said('2026-12-02T10:00:00Z'), n1: said('2026-12-05T10:00:00Z') },
+    });
+    const { service, ada } = await watch(github);
+    const result = await service.branches(ada.id, 'o/r', { all: true });
+    expect(result.complete).toBe(true);
+    expect(result.branches.map((b) => [b.name, b.isDefault])).toEqual([['main', true], ['new', false], ['a', false], ['b', false]]);
+  });
+
+  it('keeps the default branch first when it is past the cap, and says the list was cut', async () => {
+    const many = Array.from({ length: 101 }, (_, i) => branch(`b${String(i).padStart(3, '0')}`, `s${i}`));
+    const github = script({ branches: { 'o/r': [...many, branch('main', 'm1')] } });
+    const { service, ada } = await watch(github);
+    const result = await service.branches(ada.id, 'o/r', { all: true });
+    expect(result.branches).toHaveLength(100);
+    expect(result.branches[0]).toMatchObject({ name: 'main', isDefault: true });
+    expect(result.truncated).toBe(true);
+  });
+
+  it('reads the default branch with every version file, and the others with only the one that gave its version', async () => {
+    const github = script({
+      branches: { 'o/r': [branch('main', 'm1'), branch('feat', 'f1'), branch('other', 'o1')] },
+      poms: { m1: pom('1.0.0'), f1: pom('1.1.0') },
+      files: { o1: { 'package.json': '{"version":"9.9.9"}' } },
+    });
+    const { service, ada } = await watch(github);
+    const result = await service.branches(ada.id, 'o/r', { all: true });
+    expect(Object.fromEntries(result.branches.map((b) => [b.name, b.version]))).toEqual({ main: '1.0.0', feat: '1.1.0', other: null });
+    expect(github.calls.paths.sort()).toEqual(['f1:pom.xml', 'm1:pom.xml', 'o1:pom.xml']);
+  });
+
+  it('makes no version request for other branches when the default branch has no version file', async () => {
+    const github = script({ branches: { 'o/r': [branch('main', 'm1'), branch('feat', 'f1')] } });
+    const { service, ada } = await watch(github);
+    const result = await service.branches(ada.id, 'o/r', { all: true });
+    expect(result.branches.map((b) => b.version)).toEqual([null, null]);
+    expect(new Set(github.calls.fileAt)).toEqual(new Set(['m1']));
+  });
+
+  it('remembers each commit, so asking again costs no version, commit or compare request', async () => {
+    const github = script({
+      branches: { 'o/r': [branch('main', 'm1'), branch('feat', 'f1')] },
+      commits: { m1: said('2026-12-01T10:00:00Z'), f1: said('2026-12-02T10:00:00Z') },
+      compares: { 'm1...f1': { ahead: 2, behind: 0 } },
+      poms: { m1: pom('1.0.0'), f1: pom('1.1.0') },
+    });
+    const { service, ada } = await watch(github);
+    await service.branches(ada.id, 'o/r', { all: true });
+    const after = { files: github.calls.fileAt.length, commits: github.calls.getCommit, compares: github.calls.compare };
+    await service.branches(ada.id, 'o/r', { all: true, refresh: true });
+    expect({ files: github.calls.fileAt.length, commits: github.calls.getCommit, compares: github.calls.compare }).toEqual(after);
+    expect(github.calls.listBranches).toBe(2);
+  });
+
+  it('takes the commit from the list when the provider gives it there', async () => {
+    const github = script({ branches: { 'o/r': [branch('main', 'm1', said('2026-12-01T10:00:00Z', 'From the list'))] } });
+    const { service, ada } = await watch(github);
+    const [main] = (await service.branches(ada.id, 'o/r', { all: true })).branches;
+    expect(main).toMatchObject({ subject: 'From the list', author: 'Ada' });
+    expect(github.calls.getCommit).toBe(0);
+  });
+
+  it('leaves only the commit blank when it cannot be read', async () => {
+    const github = script({ branches: { 'o/r': [branch('main', 'm1'), branch('feat', 'f1')] }, commits: { m1: new ProviderError('network', 'down'), f1: said('2026-12-02T10:00:00Z') }, poms: { m1: pom('1.0.0') } });
+    const { service, ada } = await watch(github);
+    const result = await service.branches(ada.id, 'o/r', { all: true });
+    expect(result.branches.find((b) => b.name === 'main')).toMatchObject({ author: null, subject: null, committedAt: null, version: '1.0.0' });
+    expect(result.branches.find((b) => b.name === 'feat')).toMatchObject({ author: 'Ada' });
+  });
+
+  it('counts ahead and behind the default branch, and does not compare a branch with itself', async () => {
+    const github = script({
+      branches: { 'o/r': [branch('main', 'm1'), branch('feat', 'f1'), branch('same', 'm1'), branch('odd', 'x1'), branch('broken', 'y1')] },
+      compares: { 'm1...f1': { ahead: 3, behind: 1 }, 'm1...y1': new ProviderError('network', 'down') },
+    });
+    const { service, ada } = await watch(github);
+    const by = Object.fromEntries((await service.branches(ada.id, 'o/r', { all: true })).branches.map((b) => [b.name, [b.ahead, b.behind]]));
+    expect(by).toEqual({ main: [null, null], feat: [3, 1], same: [0, 0], odd: [null, null], broken: [null, null] });
+    expect(github.calls.compare).toBe(3);
+  });
+
+  it('shows the newest run on each branch and its open pull request', async () => {
+    const github = script({
+      branches: { 'o/r': [branch('main', 'm1'), branch('feat', 'f1')] },
+      runs: { 'o/r': [run({ id: '4', branch: 'feat', sha: 'f1', workflow: 'ci', status: 'failed', createdAt: '2026-12-02T10:00:00Z', url: 'https://x.test/4' }), run({ id: '3', branch: 'feat', sha: 'f0', createdAt: '2026-12-01T10:00:00Z' }), run({ id: '2', branch: 'main', sha: 'm1' })] },
+      pulls: { 'o/r': [pull({ number: 7, title: 'Add feat', branch: 'feat', draft: true, checks: 'failing', review: 'review-required', url: 'https://x.test/pull/7' })] },
+    });
+    const { service, ada } = await watch(github);
+    const result = await service.branches(ada.id, 'o/r', { all: true });
+    const feat = result.branches.find((b) => b.name === 'feat')!;
+    expect(feat.run).toEqual({ id: '4', workflow: 'ci', status: 'failed', createdAt: '2026-12-02T10:00:00Z', url: 'https://x.test/4' });
+    expect(feat.pull).toEqual({ number: 7, title: 'Add feat', url: 'https://x.test/pull/7', draft: true, checks: 'failing', review: 'review-required' });
+    expect(result.branches.find((b) => b.name === 'main')).toMatchObject({ run: { id: '2' }, pull: null });
+  });
+
+  it('still lists the branches when runs or pull requests cannot be read', async () => {
+    const github = script({ branches: { 'o/r': [branch('main', 'm1')] }, runs: { 'o/r': new ProviderError('network', 'down') }, pulls: { 'o/r': new ProviderError('network', 'down') } });
+    const { service, ada } = await watch(github);
+    expect((await service.branches(ada.id, 'o/r', { all: true })).branches).toMatchObject([{ name: 'main', run: null, pull: null }]);
+  });
+
+  it('refuses a repository that is not watched, and says why a list that cannot be read failed', async () => {
+    const { service, ada } = await watch(script({ branches: { 'o/r': new ProviderError('rate-limited', 'Slow down.') }, runs: { 'o/r': [], 'o/s': [] } }));
+    await expect(service.branches(ada.id, 'o/s', { all: true })).rejects.toMatchObject({ status: 404 });
+    await expect(service.branches(ada.id, 'o/r', { all: true })).rejects.toMatchObject({ status: 400, message: 'Slow down.' });
+    await expect(service.branches('nope', 'o/r', { all: true })).rejects.toBeInstanceOf(ServiceError);
+  });
+});

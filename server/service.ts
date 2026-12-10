@@ -1,14 +1,21 @@
 import { randomBytes } from 'node:crypto';
 import { firstFailure } from '../shared/failure';
-import type { AccountInfo, Activity, Failure, PullRequest, PullRequests, AppState, Problem, ProviderKind, RepoInfo, RunDetail, RunSummary, SignInFlow, SignInResult } from '../shared/types';
+import type { AccountInfo, Activity, BranchInfo, Failure, PullRequest, PullRequests, AppState, Problem, ProviderKind, RepoBranches, RepoInfo, RunDetail, RunSummary, SignInFlow, SignInResult } from '../shared/types';
 import { createGithubDeviceApi, OAuthError, type GithubDeviceApi } from './oauth';
 import { createGithubProvider, GITHUB_API } from './providers/github';
 import { createGitlabProvider, GITLAB_BASE } from './providers/gitlab';
 import { ValidatorCache } from './providers/http';
-import { ProviderError, type Credentials, type Provider, type RepoBase, type RunBase } from './providers/types';
+import { ProviderError, type BranchBase, type CommitBrief, type Credentials, type Provider, type RepoBase, type RunBase } from './providers/types';
 import { GitService, type GitHost } from './git/service';
 import { SOURCES, versionFrom } from './manifest';
 import { Store, type StoredAccount } from './store';
+
+/** Runs `fn` on the items a few at a time, in order. */
+async function inBatches<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(fn))));
+  return out;
+}
 
 export class ServiceError extends Error {
   constructor(
@@ -71,6 +78,12 @@ const NO_REASON_MS = 5 * 60_000;
 /** How long a repository with no version file is left alone before its newest commit is looked at again. */
 const NO_SOURCE_MS = 60 * 60_000;
 
+/** The most branches of one repository that are listed, the default branch among them. */
+const BRANCHES_PER_REPO = 100;
+const BRANCH_BATCH = 5;
+const COMMITS_KEPT = 5000;
+const COMPARES_KEPT = 5000;
+
 const ACCOUNT_LEVEL: Problem['code'][] = ['unauthorized', 'rate-limited', 'forbidden', 'network'];
 
 /** An API root that is safe to send a token to: https, or plain http only on this machine. */
@@ -105,6 +118,10 @@ export class Service {
   private failures = new Map<string, { failure: Failure | null; at: number }>();
   private failureBudget = 0;
   private reposCache = new Map<string, { at: number; repos: RepoBase[] }>();
+  /** What a commit said (author, subject, time). A commit never changes, so an answer is kept for good. */
+  private commits = new Map<string, CommitBrief>();
+  /** How far one commit is ahead of and behind another. Also fixed by the two commits. */
+  private compares = new Map<string, { ahead: number; behind: number }>();
   private readonly runsTtl: number;
   private readonly reposTtl: number;
   private readonly device: GithubDeviceApi;
@@ -506,18 +523,123 @@ export class Service {
     return { runs: items, problems, fetchedAt: new Date(this.now()).toISOString(), watched };
   }
 
+  private async pullsOf(entry: Entry, job: { repoId: string; fullName: string }, refresh: boolean): Promise<PullRequest[]> {
+    const key = `${entry.info.id}\u0000${job.repoId}`;
+    const cached = this.pullsCache.get(key);
+    if (cached && !refresh && this.now() - cached.at < this.reposTtl) return cached.pulls;
+    const pulls = (await entry.provider.listPullRequests(entry.credentials, { id: job.repoId, fullName: job.fullName }, PULLS_PER_REPO)).map((p) => ({ ...p, accountId: entry.info.id }));
+    this.pullsCache.set(key, { at: this.now(), pulls });
+    return pulls;
+  }
+
   /** The open pull requests of every watched repository, the most recently touched first. */
   async pullRequests(refresh = false): Promise<PullRequests> {
-    const { items, problems, watched } = await this.overWatched(async (entry, job) => {
-      const key = `${entry.info.id}\u0000${job.repoId}`;
-      const cached = this.pullsCache.get(key);
-      if (cached && !refresh && this.now() - cached.at < this.reposTtl) return cached.pulls;
-      const pulls = (await entry.provider.listPullRequests(entry.credentials, { id: job.repoId, fullName: job.fullName }, PULLS_PER_REPO)).map((p) => ({ ...p, accountId: entry.info.id }));
-      this.pullsCache.set(key, { at: this.now(), pulls });
-      return pulls;
-    });
+    const { items, problems, watched } = await this.overWatched((entry, job) => this.pullsOf(entry, job, refresh));
     items.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
     return { pulls: items, problems, fetchedAt: new Date(this.now()).toISOString(), watched };
+  }
+
+  /**
+   * The branches of one watched repository, each with what a person asks of it: its version, its newest commit, its newest
+   * run, its open pull request, and how far it is from the default branch. With `all` false only the default branch is
+   * looked at, which is one request, so a page of many repositories can show each at once. A detail that cannot be read
+   * is left null and never fails the list.
+   */
+  async branches(accountId: string, repoId: string, options: { all: boolean; refresh?: boolean }): Promise<RepoBranches> {
+    const entry = this.entry(accountId);
+    const job = this.watchedList().find((w) => w.accountId === accountId && w.repoId === repoId);
+    if (!job) throw new ServiceError(404, 'This repository is not watched.');
+    const refresh = options.refresh === true;
+    const ref = { id: repoId, fullName: job.fullName };
+    const defaultName = job.defaultBranch ?? 'main';
+
+    let list: BranchBase[];
+    let truncated = false;
+    if (options.all) {
+      const fetched = await this.call(() => entry.provider.listBranches(entry.credentials, ref, BRANCHES_PER_REPO + 1));
+      // The default branch is always shown, even when the provider's list was cut before it.
+      const main = fetched.find((b) => b.name === defaultName) ?? (await this.call(() => entry.provider.getBranch(entry.credentials, ref, defaultName)));
+      const others = fetched.filter((b) => b.name !== defaultName);
+      const room = BRANCHES_PER_REPO - (main ? 1 : 0);
+      truncated = others.length > room;
+      list = [...(main ? [main] : []), ...others.slice(0, room)];
+    } else {
+      const main = await this.call(() => entry.provider.getBranch(entry.credentials, ref, defaultName));
+      list = main ? [main] : [];
+    }
+    const defaultSha = list.find((b) => b.name === defaultName)?.sha;
+
+    // Runs and pull requests are extras taken from what the activity already reads; a repository that cannot give them still lists.
+    const runs = await this.runsOf(entry, { repoId, fullName: job.fullName, defaultBranch: defaultName }, refresh).catch((): RunSummary[] => []);
+    // Pull requests are only wanted beside the other branches: the default branch has none, and each pull request costs requests.
+    const pulls = options.all ? await this.pullsOf(entry, job, refresh).catch((): PullRequest[] => []) : [];
+
+    // The default branch is read with every version file; the others only with the file that gave its version.
+    if (defaultSha) await this.learnVersions(entry, ref, [defaultSha]);
+    if (this.sources.get(this.repoKey(entry, ref))?.source) {
+      const rest = [...new Set(list.map((b) => b.sha).filter((sha) => sha && sha !== defaultSha))];
+      for (let i = 0; i < rest.length; i += BRANCH_BATCH) {
+        const answers = await Promise.all(rest.slice(i, i + BRANCH_BATCH).map((sha) => this.learnVersion(entry, ref, sha, false)));
+        if (answers.includes(false)) break;
+      }
+    }
+
+    const commitOf = async (b: BranchBase): Promise<CommitBrief | null> => {
+      if (b.commit) return b.commit;
+      const key = `${entry.info.id}\u0000${repoId}\u0000${b.sha}`;
+      const kept = this.commits.get(key);
+      if (kept) return kept;
+      try {
+        const found = await entry.provider.getCommit(entry.credentials, ref, b.sha);
+        if (found) {
+          if (this.commits.size >= COMMITS_KEPT) this.commits.delete(this.commits.keys().next().value!);
+          this.commits.set(key, found);
+        }
+        return found;
+      } catch {
+        return null;
+      }
+    };
+    const distanceOf = async (b: BranchBase): Promise<{ ahead: number; behind: number } | null> => {
+      if (b.name === defaultName || !defaultSha || !b.sha) return null;
+      if (b.sha === defaultSha) return { ahead: 0, behind: 0 };
+      const key = `${entry.info.id}\u0000${repoId}\u0000${defaultSha}\u0000${b.sha}`;
+      const kept = this.compares.get(key);
+      if (kept) return kept;
+      try {
+        const found = await entry.provider.compare(entry.credentials, ref, defaultSha, b.sha);
+        if (found) {
+          if (this.compares.size >= COMPARES_KEPT) this.compares.delete(this.compares.keys().next().value!);
+          this.compares.set(key, found);
+        }
+        return found;
+      } catch {
+        return null;
+      }
+    };
+
+    const branches = await inBatches(list, BRANCH_BATCH, async (b): Promise<BranchInfo> => {
+      const [commit, distance] = await Promise.all([commitOf(b), distanceOf(b)]);
+      const run = runs.filter((r) => r.branch === b.name).sort((x, y) => Date.parse(y.createdAt) - Date.parse(x.createdAt))[0];
+      const pr = pulls.filter((p) => p.branch === b.name).sort((x, y) => Date.parse(y.updatedAt) - Date.parse(x.updatedAt))[0];
+      return {
+        name: b.name,
+        sha: b.sha,
+        isDefault: b.name === defaultName,
+        protected: b.protected,
+        committedAt: commit?.committedAt ?? null,
+        author: commit?.author ?? null,
+        subject: commit?.subject ?? null,
+        version: b.sha ? this.versionOf(entry, ref, b.sha) : null,
+        ahead: distance?.ahead ?? null,
+        behind: distance?.behind ?? null,
+        run: run ? { id: run.id, workflow: run.workflow, status: run.status, createdAt: run.createdAt, url: run.url } : null,
+        pull: pr ? { number: pr.number, title: pr.title, url: pr.url, draft: pr.draft, checks: pr.checks, review: pr.review } : null,
+      };
+    });
+    const time = (b: BranchInfo) => (b.committedAt ? Date.parse(b.committedAt) : 0) || 0;
+    branches.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || time(b) - time(a) || a.name.localeCompare(b.name));
+    return { accountId, repoId, repoName: job.fullName, defaultBranch: defaultName, branches, truncated, complete: options.all };
   }
 
   async run(accountId: string, repoId: string, runId: string): Promise<RunDetail> {

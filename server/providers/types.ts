@@ -26,6 +26,21 @@ export type PullRequestBase = Omit<PullRequest, 'accountId'>;
 export type RunBase = Omit<RunSummary, 'accountId' | 'defaultBranch' | 'version' | 'failure'>;
 export type RunDetailBase = Omit<RunDetail, 'accountId' | 'defaultBranch' | 'version' | 'failure'>;
 
+/** What a branch's newest commit says, in the words a list needs. */
+export interface CommitBrief {
+  author: string;
+  subject: string;
+  committedAt: string | null;
+}
+
+export interface BranchBase {
+  name: string;
+  sha: string;
+  protected: boolean;
+  /** Null when the provider's list does not carry it (GitHub's does not). */
+  commit: CommitBrief | null;
+}
+
 export interface Provider {
   kind: ProviderKind;
   defaultBaseUrl: string;
@@ -37,6 +52,14 @@ export interface Provider {
   findVersionFiles(credentials: Credentials, repo: RepoRef, ref: string): Promise<string[]>;
   /** The open pull requests (merge requests) of a repository, newest activity first. */
   listPullRequests(credentials: Credentials, repo: RepoRef, limit: number): Promise<PullRequestBase[]>;
+  /** The branches of a repository, up to `limit`. */
+  listBranches(credentials: Credentials, repo: RepoRef, limit: number): Promise<BranchBase[]>;
+  /** One branch with its newest commit, or null when there is no such branch. */
+  getBranch(credentials: Credentials, repo: RepoRef, name: string): Promise<BranchBase | null>;
+  /** One commit's author, subject and time, or null when it is not found. */
+  getCommit(credentials: Credentials, repo: RepoRef, sha: string): Promise<CommitBrief | null>;
+  /** How many commits `head` has that `base` does not (ahead) and the other way round (behind). Both are commit ids. Null when either is not found. */
+  compare(credentials: Credentials, repo: RepoRef, base: string, head: string): Promise<{ ahead: number; behind: number } | null>;
   /** The text of one file as it was at a commit, or null when there is no such file there. */
   fileAt(credentials: Credentials, repo: RepoRef, ref: string, path: string): Promise<string | null>;
 }

@@ -5,6 +5,19 @@ so a version needs its section here before its tag is pushed.
 
 ## [Unreleased]
 
+### Added
+
+- **Repositories is the home page.** It lists every repository you follow, and each opens to all of its branches (up to
+  100) with the version at the branch's newest commit, its last commit, its newest run, its open pull request or merge
+  request, and how many commits it is ahead of and behind the default branch. Each repository's default branch, version
+  and newest run show at once; the other branches load when you open the repository, or press Expand all. What is open
+  is kept in the address. Search finds a repository or a branch in the repositories that are open.
+
+### Changed
+
+- **Activity moved** to its own tab, at `/activity`. Choosing what to follow is still under Settings, Repositories.
+- A GitHub token needs read-only Contents to read branches and commit messages (as it already did for versions).
+
 ## [0.2.2] - 2026-12-09
 
 ### Added

@@ -61,7 +61,7 @@ export function noticesFor(events: RunEvent[]): Notice[] {
       .map((kind) => [kind, events.filter((e) => e.kind === kind).length] as const)
       .filter(([, n]) => n > 0)
       .map(([kind, n]) => `${n} ${kind === 'waiting' ? 'waiting' : kind}`);
-    return [{ title: `${events.length} runs finished`, body: tally.join(', '), path: '/' }];
+    return [{ title: `${events.length} runs finished`, body: tally.join(', '), path: '/activity' }];
   }
   return events.map(({ kind, run }) => ({
     title: `${TITLE[kind]}: ${run.repoName}`,

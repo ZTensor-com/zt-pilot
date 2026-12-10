@@ -98,3 +98,13 @@ export async function getPaged<T>(url: string, headers: Record<string, string>, 
   }
   return all.slice(0, max);
 }
+
+/** What `fn` answers, or null when the provider says there is no such thing. Any other failure still throws. */
+export async function orNull<T>(fn: () => Promise<T>): Promise<T | null> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (error instanceof ProviderError && error.code === 'not-found') return null;
+    throw error;
+  }
+}

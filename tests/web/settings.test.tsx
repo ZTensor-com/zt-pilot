@@ -61,15 +61,15 @@ afterEach(() => {
 });
 
 describe('the header', () => {
-  it('has Activity, a refresh button and an account menu that holds Settings, and no longer lists Repositories or Accounts', async () => {
+  it('has Repositories, Activity, a refresh button and an account menu that holds Settings, and does not list Accounts', async () => {
     open('/');
     const bar = within(await screen.findByRole('banner'));
+    expect(bar.getByRole('link', { name: 'Repositories' })).toBeInTheDocument();
     expect(bar.getByRole('link', { name: 'Activity' })).toBeInTheDocument();
     expect(bar.getByRole('button', { name: /refresh/i })).toBeInTheDocument();
     expect(bar.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
     await userEvent.click(bar.getByRole('button', { name: 'Account menu' }));
     expect(screen.getByRole('menuitem', { name: 'Settings' })).toHaveAttribute('href', '/settings');
-    expect(bar.queryByRole('link', { name: 'Repositories' })).not.toBeInTheDocument();
     expect(bar.queryByRole('link', { name: 'Accounts' })).not.toBeInTheDocument();
   });
 

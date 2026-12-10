@@ -2,7 +2,7 @@
 
 One screen for every workflow run you care about, across GitHub and GitLab, across as many accounts as you use.
 
-Sign in to each account, choose the repositories to follow, and read a summary of what is running, what is waiting for a person, and what is failing. The **Activity** view is read-only: it never starts, re-runs or changes anything. In the desktop app, the **Git** section adds Git for the repositories on your machine, as buttons rather than commands (see below). Deploys still happen only through your own GitHub Actions workflows and GitLab pipelines, which a push can start; ZT Pilot tells you before a push does that.
+Sign in to each account, choose the repositories to follow, and read a summary of what is running, what is waiting for a person, and what is failing. The **Repositories** page is the home page: every repository you follow, each opening to all of its branches with their version, last commit, newest run, open pull request and distance from the default branch. The **Activity** view is read-only: it never starts, re-runs or changes anything. In the desktop app, the **Git** section adds Git for the repositories on your machine, as buttons rather than commands (see below). Deploys still happen only through your own GitHub Actions workflows and GitLab pipelines, which a push can start; ZT Pilot tells you before a push does that.
 
 ## Run it
 
@@ -12,12 +12,12 @@ npm run build
 npm start
 ```
 
-Open http://localhost:4750. Everything you set up lives under **Settings** (the gear at the top right): **Accounts** to sign in and add logins, **Repositories** to choose what to follow, and **Appearance** to pick a light, dark or system theme.
+Open http://localhost:4750. Everything you set up lives under **Settings** (the account picture at the top right): **Accounts** to sign in and add logins, **Repositories** to choose what to follow, and **Appearance** to pick a light, dark or system theme.
 
 | Provider | Token | What it can do |
 | --- | --- | --- |
-| GitHub | Fine-grained token with read-only **Actions** and **Metadata** on the repositories you want, or a classic token with the `repo` scope | Read workflow runs and jobs |
-| GitLab | Personal access token with the `read_api` scope | Read pipelines and jobs |
+| GitHub | Fine-grained token with read-only **Actions** and **Metadata** on the repositories you want, or a classic token with the `repo` scope. Branches, their commits and their versions also need read-only **Contents**, and pull requests need read-only **Pull requests** | Read workflow runs and jobs, branches and pull requests |
+| GitLab | Personal access token with the `read_api` scope | Read pipelines, jobs, branches and merge requests |
 
 For GitHub Enterprise Server or a self-hosted GitLab, open "Self-hosted" in the form and give the API address (it must be https, except on localhost).
 

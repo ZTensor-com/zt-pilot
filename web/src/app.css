@@ -342,6 +342,35 @@ tr.row--watched > :first-child { border-left-color: var(--color-accent); }
 .account-cell { display: grid; font-size: var(--text-sm); }
 @media (hover: hover) { .repo-name a:hover { text-decoration: underline; text-underline-offset: 0.2em; } }
 
+/* ---------- repositories, the home page */
+
+.repo-list { list-style: none; margin: 0; padding: 0; }
+.repo-item { border-bottom: var(--rule-hair) solid var(--color-rule); }
+.repo-line { display: grid; grid-template-columns: minmax(0, 2.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr); gap: var(--space-sm); align-items: center; padding: 0 var(--space-sm); min-height: 2.75rem; }
+.repo-line--head { min-height: 0; padding-block: var(--space-xs); color: var(--color-muted); font-size: var(--text-sm); border-bottom: var(--rule-hair) solid var(--color-rule); }
+.repo-title { display: flex; align-items: center; gap: var(--space-xs); min-width: 0; }
+.repo-toggle { display: inline-flex; align-items: center; gap: var(--space-xs); min-width: 0; min-height: 2.75rem; padding: 0; background: none; border: 0; font: inherit; font-weight: 500; color: var(--color-ink); text-align: left; cursor: pointer; }
+.repo-toggle .clip { min-width: 0; }
+.repo-toggle .chevron { flex: none; color: var(--color-muted); transition: transform 120ms ease; }
+.repo-toggle[aria-expanded='true'] .chevron { transform: rotate(90deg); }
+.repo-ext { color: var(--color-muted); text-decoration: none; padding: 0 var(--space-2xs); }
+.repo-account { font-size: var(--text-sm); white-space: nowrap; }
+.toolbar .field-search input { width: 19rem; }
+.repo-branches { padding: 0 var(--space-sm) var(--space-md) calc(var(--space-sm) + 1.5rem); }
+.branches .branch-name { display: inline-block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.branch-run { display: inline-flex; align-items: center; gap: var(--space-xs); max-width: 12rem; text-decoration: none; color: var(--color-ink); }
+.branch-commit, .branch-pull { display: grid; min-width: 0; max-width: 20rem; }
+.branch-commit .faint { font-size: var(--text-sm); }
+.branch-pull a { color: var(--color-ink); text-decoration: none; }
+.branch-pull-state { display: flex; flex-wrap: wrap; gap: var(--space-2xs); margin-top: var(--space-2xs); }
+@media (hover: hover) { .branch-pull a:hover, .branch-run:hover .clip { text-decoration: underline; text-underline-offset: 0.2em; } }
+@media (max-width: 52rem) {
+  .repo-line { grid-template-columns: minmax(0, 1fr) auto; }
+  .repo-line > :nth-child(n + 3) { display: none; }
+  .repo-line--head { display: none; }
+  .repo-branches { padding-left: var(--space-sm); overflow-x: auto; }
+}
+
 /* ---------- accounts */
 
 .accounts-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); gap: var(--space-2xl); align-items: start; }

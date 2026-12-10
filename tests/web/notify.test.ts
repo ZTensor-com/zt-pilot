@@ -153,7 +153,7 @@ describe('noticesFor', () => {
     expect(notices).toHaveLength(1);
     expect(notices[0].title).toBe('7 runs finished');
     expect(notices[0].body).toBe('6 failed, 1 passed');
-    expect(notices[0].path).toBe('/');
+    expect(notices[0].path).toBe('/activity');
   });
 
   it('is empty when there is nothing to say', () => expect(noticesFor([])).toEqual([]));
